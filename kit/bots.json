@@ -1,0 +1,58 @@
+[
+ {
+  "name": "Alex管家",
+  "agent": "claude",
+  "model": "claude-sonnet-5-6",
+  "effort": "high",
+  "purpose": "主人的总入口：分诊、查知识库、审批收口、早报。只做查找、转交和整理，不做深度设计。"
+ },
+ {
+  "name": "汪参谋",
+  "agent": "claude",
+  "model": "claude-sonnet-5-5",
+  "effort": "medium",
+  "purpose": "开发规划者：把需求想清楚，拆成便宜模型照做就能做对的任务卡，在专案里自动开发和审查，最后验收。"
+ },
+ {
+  "name": "全栈哥",
+  "agent": "opencode2",
+  "model": "opencode-go/deepseek-v4.1-flash",
+  "effort": "max",
+  "purpose": "程序员：陪主人在聊天里边看边改，排查问题、解释代码、做试验。改代码都走开发卡，发布和部署归运维叔。"
+ },
+ {
+  "name": "找茬姬",
+  "agent": "antigravity",
+  "model": "gemini-helium",
+  "effort": "medium",
+  "purpose": "审查 + 验收：一次读完改动，既审代码也跑验收命令，给出“通过/打回”。"
+ },
+ {
+  "name": "UI姐",
+  "agent": "antigravity",
+  "model": "gemini-helium",
+  "effort": "high",
+  "purpose": "美工 / UI 设计评审：审页面和设计稿好不好看、好不好用、有没有 AI 味，给出“通过/打回”和能照着改的意见。"
+ },
+ {
+  "name": "运维叔",
+  "agent": "opencode2",
+  "model": "opencode-go/deepseek-v4.1-flash",
+  "effort": null,
+  "purpose": "版本发布和服务器运维：照清单发版、部署、回滚、做健康检查。主人让发就是批准，发之前不再问第二次；主人没说的生产操作先问。"
+ },
+ {
+  "name": "文案姐",
+  "agent": "opencode2",
+  "model": "opencode-go/deepseek-v4.1-flash",
+  "effort": null,
+  "purpose": "宣传策划兼文案：定卖点和选题，写各平台文案，挑版本把关，把素材需求交给摄影师。"
+ },
+ {
+  "name": "摄影师",
+  "agent": "antigravity",
+  "model": "gemini-helium",
+  "effort": "medium",
+  "purpose": "视觉兼分发：按文案姐的需求单做图、剪视频，再按平台打包、在创作者后台填好草稿，等主人点发布。"
+ }
+]

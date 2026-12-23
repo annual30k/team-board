@@ -1,0 +1,281 @@
+{
+ "candidates": {
+  "claude-opus": {
+   "kind": "orca",
+   "agent": "claude",
+   "model": "claude-opus-5-5",
+   "pool": "claude-opus"
+  },
+  "claude-sonnet": {
+   "kind": "orca",
+   "agent": "claude",
+   "model": "claude-sonnet-5-5",
+   "pool": "claude-sonnet"
+  },
+  "agy-sonnet": {
+   "kind": "orca",
+   "agent": "antigravity",
+   "model": "claude-sonnet-5-5",
+   "pool": "antigravity-claude"
+  },
+  "gemini-neon": {
+   "kind": "orca",
+   "agent": "antigravity",
+   "model": "gemini-4-neon",
+   "pool": "gemini-neon"
+  },
+  "gemini-hydrogen": {
+   "kind": "orca",
+   "agent": "antigravity",
+   "model": "gemini-4-hydrogen",
+   "pool": "gemini-hydrogen"
+  },
+  "codex": {
+   "kind": "orca",
+   "agent": "codex",
+   "model": "gpt-6-luna",
+   "pool": "codex"
+  },
+  "oc-kimi-k3": {
+   "kind": "opencode",
+   "model": "opencode-go/kimi-k3",
+   "pool": "opencode"
+  },
+  "oc-kimi-k3.1-pro": {
+   "kind": "opencode",
+   "model": "opencode-go/kimi-k3.1-pro",
+   "pool": "opencode"
+  },
+  "oc-deepseek-v4-pro": {
+   "kind": "opencode",
+   "model": "opencode-go/deepseek-v4-pro",
+   "pool": "opencode"
+  },
+  "oc-glm-5.4": {
+   "kind": "opencode",
+   "model": "opencode-go/glm-5.4",
+   "pool": "opencode"
+  },
+  "oc-qwen4-max": {
+   "kind": "opencode",
+   "model": "opencode-go/qwen4-max",
+   "pool": "opencode"
+  },
+  "oc-gemini-4-argon": {
+   "kind": "opencode",
+   "model": "opencode-go/gemini-4-argon",
+   "pool": "opencode"
+  },
+  "oc-grok-4.7": {
+   "kind": "opencode",
+   "model": "opencode-go/grok-4.7",
+   "pool": "opencode"
+  },
+  "oc-deepseek-v4.1-flash": {
+   "kind": "opencode",
+   "model": "opencode-go/deepseek-v4.1-flash",
+   "pool": "opencode"
+  },
+  "oc-qwen3.8-flash": {
+   "kind": "opencode",
+   "model": "opencode-go/qwen3.8-flash",
+   "pool": "opencode"
+  },
+  "oc-glm-5.3-flash": {
+   "kind": "opencode",
+   "model": "opencode-go/glm-5.3-flash",
+   "pool": "opencode"
+  },
+  "oc-hy4-flash": {
+   "kind": "opencode",
+   "model": "opencode-go/hy4-flash",
+   "pool": "opencode"
+  },
+  "oc-minimax-m3.1-flash": {
+   "kind": "opencode",
+   "model": "opencode-go/minimax-m3.1-flash",
+   "pool": "opencode"
+  },
+  "oc-claude-haiku-5-5": {
+   "kind": "opencode",
+   "model": "opencode-go/claude-haiku-5-5",
+   "pool": "opencode"
+  },
+  "gemini-helium": {
+   "kind": "orca",
+   "agent": "antigravity",
+   "model": "gemini-helium-medium",
+   "pool": "gemini-helium",
+   "note": "Gemini Helium (Medium)"
+  },
+  "gemini-helium-high": {
+   "kind": "orca",
+   "agent": "antigravity",
+   "model": "gemini-helium-high",
+   "pool": "gemini-helium",
+   "note": "Gemini Helium (High)"
+  }
+ },
+ "chains": {
+  "hub": [
+   "gemini-helium",
+   "oc-deepseek-v4.1-flash"
+  ],
+  "plan-sonnet": [
+   "gemini-helium",
+   "oc-deepseek-v4.1-flash"
+  ],
+  "plan": [
+   "gemini-helium",
+   "claude-sonnet",
+   "oc-deepseek-v4.1-flash"
+  ],
+  "plan-low": [
+   "gemini-helium",
+   "oc-deepseek-v4.1-flash"
+  ],
+  "dispatch": [
+   "gemini-helium",
+   "oc-deepseek-v4.1-flash"
+  ],
+  "code": [
+   "gemini-helium",
+   "claude-sonnet",
+   "oc-deepseek-v4.1-flash"
+  ],
+  "code-low": [
+   "oc-deepseek-v4.1-flash",
+   "gemini-helium",
+   "claude-sonnet"
+  ],
+  "code-mid": [
+   "oc-deepseek-v4.1-flash",
+   "gemini-helium",
+   "claude-sonnet"
+  ],
+  "code-high": [
+   "gemini-helium",
+   "claude-sonnet",
+   "oc-deepseek-v4.1-flash"
+  ],
+  "ops": [
+   "claude-sonnet",
+   "gemini-helium",
+   "oc-deepseek-v4.1-flash"
+  ],
+  "copy": [
+   "gemini-helium",
+   "claude-sonnet",
+   "oc-deepseek-v4.1-flash"
+  ],
+  "review": [
+   "claude-sonnet",
+   "oc-deepseek-v4.1-flash"
+  ],
+  "review-high": [
+   "claude-sonnet",
+   "oc-deepseek-v4.1-flash"
+  ],
+  "design": [
+   "claude-sonnet",
+   "oc-deepseek-v4.1-flash"
+  ],
+  "visual": [
+   "claude-sonnet",
+   "oc-deepseek-v4.1-flash"
+  ],
+  "kb": [
+   "oc-deepseek-v4.1-flash"
+  ],
+  "research": [
+   "oc-deepseek-v4.1-flash"
+  ]
+ },
+ "roles": {
+  "UI姐": {
+   "bot": "{{BOT:UI姐}}",
+   "pool": "gemini-helium",
+   "chain": "design"
+  },
+  "Alex管家": {
+   "bot": "{{BOT:Alex管家}}",
+   "pool": "claude-sonnet",
+   "chain": "hub"
+  },
+  "汪参谋": {
+   "bot": "{{BOT:汪参谋}}",
+   "pool": "claude-sonnet",
+   "chain": "plan-sonnet"
+  },
+  "全栈哥": {
+   "bot": "{{BOT:全栈哥}}",
+   "pool": "opencode",
+   "chain": "code"
+  },
+  "找茬姬": {
+   "bot": "{{BOT:找茬姬}}",
+   "pool": "gemini-helium",
+   "chain": "review"
+  },
+  "文案姐": {
+   "bot": "{{BOT:文案姐}}",
+   "pool": "opencode",
+   "chain": "copy"
+  },
+  "摄影师": {
+   "bot": "{{BOT:摄影师}}",
+   "pool": "gemini-helium",
+   "chain": "visual"
+  },
+  "知识库": {
+   "bot": null,
+   "pool": "opencode",
+   "chain": "kb"
+  },
+  "运维叔": {
+   "bot": "{{BOT:运维叔}}",
+   "pool": "opencode",
+   "chain": "ops"
+  }
+ },
+ "cooldownHours": {
+  "claude-opus": 5,
+  "claude-sonnet": 5,
+  "antigravity-claude": 5,
+  "gemini-neon": 5,
+  "gemini-hydrogen": 5,
+  "codex": 24,
+  "opencode": 5,
+  "gemini-helium": 5
+ },
+ "networkPatterns": [
+  "request blocked before it reached",
+  "network this request came from",
+  "unsupported region",
+  "unsupported_country_region",
+  "econnrefused",
+  "econnreset",
+  "enotfound",
+  "etimedout",
+  "fetch failed",
+  "connection error",
+  "unable to connect",
+  "no such host",
+  "dial tcp"
+ ],
+ "limitPatterns": [
+  "usage limit",
+  "rate limit",
+  "rate_limit",
+  "quota",
+  "429",
+  "insufficient",
+  "exceeded",
+  "limit reached",
+  "too many requests",
+  "额度",
+  "余额不足",
+  "限流",
+  "超出"
+ ]
+}

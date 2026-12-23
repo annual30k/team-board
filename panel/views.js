@@ -1,0 +1,364 @@
+const TONE = { 卡住: 't-red', 待批准: 't-amber', 待做: '', 已合并: '', 已取消: '' }
+const SAY = {
+  开卡中: '在看代码、定范围', 开发中: '在写代码', 审查中: '在审查代码', 设计审查: '在做检查', 待验收: '等验收',
+  待批准: '等你批准', 卡住: '卡住了', 待做: '还没开始', 已合并: '已合并', 已取消: '已取消'
+}
+/** 结束的卡：合并是绿，取消是橙。 */
+const endTag = (s) => h('span', { 已合并: 'tag ok', 已取消: 'tag off' }[s] ?? '', s)
+const JOB = { approve: '正在合并', reject: '正在打回', retry: '正在重新开始', cancel: '正在取消', discard: '正在丢弃', tick: '正在续跑' }
+const toneOf = (c) => (c.stopped ? 't-red' : TONE[c.status] ?? '')
+const busyJob = (c) => { const j = ui.board?.jobs[c.id]; return j?.state === 'running' ? j : null }
+const active = (c) => c.live || c.status === '设计审查'
+
+/** 卡现在的状态，一句话。主人换过人、加过步骤的，按实际的写。 */
+const sayOf = (c) => {
+  const p = c.people[c.now], own = ['审查', '审外观', '验收'].includes(p?.step)
+  return c.status === '设计审查' ? `${p.who} 在${own ? '审外观' : `做「${p.step}」`}` : c.status === '待验收' ? `等${p.who}验收` : c.status === '审查中' && !own ? `在做「${p.step}」` : SAY[c.status]
+}
+const last = (p) => p?.who ?? null, modelOf = (p) => p?.model?.split('、').at(-1) ?? null
+/** 全栈哥（DeepSeek） */
+const full = (p) => p?.who && `${p.who}${modelOf(p) ? `（${modelOf(p)}）` : ''}`
+/** 进度：一条线分几段，每段写明谁负责。 */
+const stepsRow = (c) => h('ol', 'steps', c.steps.map((name, i) =>
+  h('li', i < c.now ? 'done' : i === c.now && c.status !== '待做' ? `at${active(c) ? ' run' : ''}` : '', h('b', '', name), h('span', '', last(c.people[i]) ?? '待定'))))
+
+/** 卡片左边的头像：现在这张卡在谁手上。等你批准的，是 Alex管家 递过来的。 */
+const holder = (c) => (c.status === '待批准' ? { who: 'Alex管家', img: 'alex' } : c.status === '待做' ? { who: null } : c.people[Math.min(c.now, c.people.length - 1)])
+
+function stateLine(c, brief) {
+  const job = busyJob(c), who = c.live && full(c.people[c.now])
+  const word = job ? JOB[job.action] : c.stopped ? '意外中断' : c.status === '卡住' ? `卡在${c.steps[c.now]}` : c.status === '待做' && c.after ? `等「${ui.board?.cards.find((x) => x.id === c.after)?.title ?? c.after}」做完` : `${who ? `${who}${who.endsWith('）') ? '' : ' '}` : ''}${sayOf(c)}`
+  return h('p', 'now', h('b', '', word), timer(c.since, '，', ''), c.fixes && !brief ? `，修复过 ${c.fixes} 次` : '')
+}
+const doingLine = (c) => c.doing && h('p', 'doing-now', h('span', '', c.doing.text), timer(c.doing.at, '', '前'))
+function filesLine(c) {
+  if (!c.files?.length) return null
+  const add = c.files.reduce((n, f) => n + (f.add ?? 0), 0), del = c.files.reduce((n, f) => n + f.del, 0)
+  return h('p', 'files-line', `改了 ${c.files.length} 个文件 `, add > 0 && h('span', 'add', `+${add}`), ' ', del > 0 && h('span', 'del', `−${del}`))
+}
+const NAME = (o) => (o.kind === 'card' ? `「${o.title}」` : o.kind === 'branch' ? `分支 ${o.who} ` : o.who)
+function overlapNote(c, full) {
+  const list = (c.overlaps ?? []).filter((o) => full || o.conflict !== false)
+  if (!list.length) return null
+  return list.map((o) => h('p', 'note', h('b', o.conflict ? 't-red' : '', o.conflict ? '会冲突。' : o.conflict === false ? '能自动合并。' : '同一个文件。'),
+    `${NAME(o)}也改了 ${o.files.slice(0, 2).map(short).join('、')}${o.files.length > 2 ? ` 等 ${o.files.length} 个文件` : ''}`,
+    o.conflict ? '，后合并的那个要处理。' : o.conflict === false ? '，已经试算过。' : o.kind === 'main' ? '。合并不会动它，以后提交时可能要对一下。' : '，能不能自动合并还算不出来。'))
+}
+const jobError = (c) => { const j = ui.board?.jobs[c.id]; return j?.state === 'failed' ? h('p', 'note', h('b', 't-red', `${{ approve: '没有合并', reject: '没有打回', retry: '没能重试', cancel: '没能取消', discard: '没有丢弃' }[j.action] ?? '操作没成功'}。`), j.text) : null }
+
+/* ---------- 操作 ---------- */
+const submit = (action, c, said) => async (note) => { await ask('card.act', { action, id: c.id, note }); toast(said); refresh() }
+function approve(c) {
+  const d = ui.detail?.id === c.id ? ui.detail : c
+  const facts = [d.checks?.length ? `${d.checks.filter((x) => x.ok).length} 项测试通过` : '测试通过', ...c.people.filter((p) => !['定范围', '写代码', '你批准'].includes(p.step)).map((p) => `${full(p)}${p.step === '审查' ? '审查代码' : p.step}通过`)].filter(Boolean)
+  sheet({
+    title: '批准合并？',
+    body: [h('p', 'strong', c.title), h('ul', 'facts', facts.map((f) => h('li', '', f))), overlapNote(c), h('p', 'soft', `合并到本地 ${d.base ?? 'develop'}，不会推送，也不会发布。`)],
+    action: '批准合并', yours: true, run: submit('approve', c, '已批准，正在合并')
+  })
+}
+const reject = (c) => sheet({ title: '打回修改', body: h('p', 'soft', '会回到原来的会话接着改，改完重新测试和审查。'), field: '哪里不对，想改成什么样', required: true, action: '打回', run: submit('reject', c, '已打回，正在重新修改') })
+const retry = (c) => sheet({ title: '再试一次', body: c.problem ? h('p', 'note t-red', c.problem) : null, field: '补充说明，可以不填', action: '重试', run: submit('retry', c, '已重新开始') })
+const cancel = (c) => sheet({ title: '取消这张卡？', body: [h('p', 'strong', c.title), h('p', 'soft', '会停止开发。已经写的代码留在它自己的分支里，不会删除。')], action: '取消这张卡', danger: true, run: submit('cancel', c, '正在取消') })
+/** 做完了但不要：连它的分支和文件夹一起删。取消则会留着。 */
+const discard = (c) => {
+  const next = ui.board.cards.filter((x) => x.after === c.id)
+  sheet({ title: '丢弃这张卡？', body: [h('p', 'strong', c.title), next.length > 0 && h('p', 'note', `「${next.map((x) => x.title).join('」「')}」是接着这张卡做的，已经带着这里的代码。丢弃不会停掉它，以后合并它时，这些代码会一起合进去。`), h('p', 'soft', '不会合并。这张卡的分支和文件夹会一起删掉，写好的代码找不回来。已经合并的代码不受影响。')], action: '丢弃并删除', danger: true, run: submit('discard', c, '正在丢弃') })
+}
+async function preview(c, b) {
+  b.disabled = true; b.textContent = '正在启动，约 10 秒'
+  try { const v = await ask('preview.start', { id: c.id }); await show(v.url) } catch (e) { toast(e.message, true) }
+  await loadDetail(); draw(true)
+}
+async function show(url) { try { await ask('preview.show', { url }); toast('已在浏览器打开') } catch (e) { toast(e.message, true) } }
+
+/* ---------- 列表 ---------- */
+/** 收起时两行加一条进度，常用操作在右边；点开就地展开，一次只开一张。 */
+function cardNode(c) {
+  const job = busyJob(c), open = ui.open === c.id, mine = isMine(c)
+  const [label, fn, cls] = c.stopped ? ['接着跑', () => submit('tick', { id: undefined }, '正在续跑')().catch((e) => toast(e.message, true)), '']
+    : c.status === '待批准' ? ['批准合并', () => approve(c), 'yours'] : ['重试', () => retry(c), '']
+  const act = mine && btn(`main ${cls}`, job ? JOB[job.action] : open ? label : label.slice(0, 2) === '批准' ? '批准' : label, fn, `go${c.id}`, { disabled: !!job })
+  const line = btn('line', [badge(holder(c), 'mid'), h('div', 'lead', h('h3', '', c.title), stateLine(c, !open), !open && doingLine(c))],
+    () => { ui.open = open ? null : c.id; draw(true) }, c.id, { 'aria-expanded': String(open), 'aria-label': `${c.title}，${sayOf(c)}` })
+  return h('article', `card ${toneOf(c)}${open ? ' open' : ''}`, h('div', 'head', line, open ? h('span', 'pct', `${c.percent}%`) : act ? h('div', 'row', act) : h('span', 'pct', `${c.percent}%`)), stepsRow(c),
+    open && h('div', 'under', doingLine(c), filesLine(c), jobError(c), c.problem && h('p', 'note', c.problem), overlapNote(c),
+      h('div', 'row', act, c.files?.length ? btn('', '看改动', () => openCard(c.id, '改动'), `see${c.id}`) : null, btn('', '详情', () => openCard(c.id), `more${c.id}`),
+        c.status === '待批准' && btn('drop', '丢弃', () => discard(c), `drop${c.id}`, { disabled: !!job }))))
+}
+
+const HOP = (name, sub, state) => h('li', state, badge({ who: name, img: ui.board.bots.find((x) => x.name === name)?.img }, 'tiny'), h('b', '', name), h('span', '', sub))
+/** 大需求的接力：正在负责的人站在线上，后面的还没轮到。 */
+function relay(all) {
+  const n = all.length, coded = all.filter((c) => ['待验收', '待批准', '已合并'].includes(c.status)).length
+  const at = all.every((c) => c.status === '已合并') ? 6 : coded < n ? 3 : all.some((c) => c.status === '待验收') ? 4 : 5
+  const now = all.find((c) => c.live), st = (i) => (i < at ? 'done' : i === at ? 'on' : '')
+  return h('ol', 'relay', HOP('你', '提需求', st(0)), HOP('Alex管家', '转交', st(1)), HOP('汪参谋', '拆卡', st(2)),
+    h('li', st(3), badge(now ? now.people[now.now] : { who: null }, 'tiny'), h('b', '', '专案'), h('span', '', `${coded}/${n} 张`)),
+    HOP(all[0].people.find((p) => p.step === '验收')?.who ?? '汪参谋', '验收', st(4)), HOP('你', '批准', st(5)))
+}
+function groupNode(need, cards, recent) {
+  const all = [...cards, ...recent.filter((x) => x.need === need && x.status === '已合并')].sort((a, b) => a.id.localeCompare(b.id))
+  const pct = Math.round(all.reduce((n, x) => n + x.percent, 0) / all.length)
+  return h('div', 'list need', h('div', 'need-top', h('div', 'between', h('b', '', `大需求，拆成 ${all.length} 张卡`), h('span', 'pct', `${pct}%`)), h('p', 'soft', need), bar(pct, '', `大需求 ${need}`), relay(all)), cards.map(cardNode))
+}
+const isMine = (c) => ['待批准', '卡住'].includes(c.status) || c.stopped
+
+/** 团队：固定一行，点谁看谁；鼠标放到头像上，看他在做什么。 */
+const WORD = (b) => ({ working: b.where === '专案' ? '在专案里做' : '在自己聊天里做', waiting: '等你回应', queued: b.approve ? '等你批准' : '下一个处理' }[b.state] ?? '空闲')
+const pick = (b) => () => { ui.bot = ui.bot === b.name ? null : b.name; draw(true) }
+const until = (ms) => { const d = new Date(ms); return ms - Date.now() < 864e5 ? clock(ms) : `${d.getMonth() + 1}/${d.getDate()}` }
+/** 一个账号的额度：每个时间段一条，写已用多少、什么时候重置。 */
+function quota(p) {
+  if (!p) return h('p', 'soft', '这个账号不提供用量')
+  return [p.off && h('p', 't-red', `${p.reason}${p.until ? `，${until(p.until)} 恢复` : ''}`),
+    p.windows?.length ? p.windows.map((w) => h('div', `win${w.used >= 90 ? ' t-red' : ''}`, h('span', '', w.name), bar(w.used, '', `${w.name}已用`), h('b', '', `已用 ${w.used}%`), h('span', 'soft', w.resets ? `${until(w.resets)} 重置` : ''))) : h('p', 'soft', '暂时读不到用量')]
+}
+const swap = (b, now, o, pools) => sheet({
+  title: `让${b.name}改用 ${o.name}？`, action: '改用', body: [h('p', '', `现在用 ${now.name}（${now.cli}），改成 ${o.name}（${o.cli}）。`), h('div', 'swap-quota', quota(pools[o.pool])), h('p', 'soft', '派活时额度用完会自动换，不用点。直接聊天要点“改用”，新开的聊天才生效。')],
+  run: async () => { const r = await ask('bot.model', { name: b.name, label: o.label }); toast(`${b.name}以后用 ${o.name}${soulWord(r)}`); refresh() }
+})
+/** 换完模型，顺带说 SOUL.md 有没有跟着改。 */
+const soulWord = (r) => ({ ok: '，SOUL.md 也改好了', none: '。它的 SOUL.md 没有“运行在”那一行，没改', failed: '。但 SOUL.md 没改成' }[r?.soul] ?? '')
+const EFFORT = { low: '低', medium: '中', high: '高', xhigh: '很高', max: '最高' }
+/** 换默认模型：先选型号，能调思考强度的再选强度。 */
+async function pickDefault(b, m) {
+  let list
+  try { list = await ask('bot.choices') } catch (e) { return toast(e.message, true) }
+  if (!list.length) return toast('现在读不到能选的模型', true)
+  const at = Math.max(0, list.findIndex((o) => o.name === m.name && o.cli === m.cli)), pools = ui.board.models.pools
+  const model = h('select', '', [...new Set(list.map((o) => o.cli))].map((cli) => { const g = h('optgroup', '', list.map((o, i) => { if (o.cli !== cli) return null; const n = h('option', '', o.name); n.value = i; n.selected = i === at; return n })); g.label = cli; return g }))
+  const effort = h('select'), row = h('label', 'field', h('span', '', '思考强度'), effort), left = h('div', 'swap-quota')
+  const paint = () => {
+    const o = list[model.value]
+    row.hidden = !o.efforts.length
+    effort.replaceChildren(...['', ...o.efforts].map((e) => { const n = h('option', '', e ? EFFORT[e] ?? e : '默认'); n.value = e; n.selected = e === (o === list[at] ? m.effort ?? '' : ''); return n }))
+    left.replaceChildren(...[pools[o.acct] && quota(pools[o.acct])].flat(9).filter(Boolean))
+  }
+  model.onchange = paint; paint()
+  sheet({ title: `${b.name}的默认模型`, action: '换成这个', keep: true, body: [h('div', 'edit choose', h('label', 'field', h('span', '', '模型'), model), row), left, h('p', 'soft', '新聊天和派的活用它。已经开着的聊天可能要在聊天里自己换。SOUL.md 里写的模型会一起改。')],
+    run: async () => { const o = list[model.value], r = await ask('bot.pick', { name: b.name, agent: o.agent, id: o.id, effort: effort.value || null }); toast(`${b.name}以后用 ${o.name}${soulWord(r)}`); refresh() } })
+}
+/** 剩余额度的圆环，中间放标志。像电量一样看。 */
+function ring(o, left) {
+  const NS = 'http://www.w3.org/2000/svg', svg = document.createElementNS(NS, 'svg')
+  svg.setAttribute('viewBox', '0 0 48 48'); svg.setAttribute('aria-hidden', 'true')
+  for (const part of left ? ['rest', 'left'] : ['rest']) {
+    const c = document.createElementNS(NS, 'circle')
+    for (const [k, v] of Object.entries({ class: part, cx: 24, cy: 24, r: 22, pathLength: 100, ...(part === 'left' && { 'stroke-dasharray': `${left} 100` }) })) c.setAttribute(k, v)
+    svg.append(c)
+  }
+  return h('span', 'ring', svg, logo(o.icon, o.maker))
+}
+const leftOf = (p) => (p?.off ? 0 : p?.windows?.length ? 100 - Math.max(...p.windows.map((w) => w.used)) : null)
+/** 编辑备用：从上到下依次换，每个账号只放一个。 */
+function editBackups(b, m, options) {
+  const accts = [...new Set(options.map((o) => o.acct))].filter((a) => a !== m.pool), of = (a) => options.filter((o) => o.acct === a)
+  const full = (o) => `${o.name}${o.strong ? '（强）' : ''}`, box = h('div', 'edit')
+  // 新加时先选别的 bot 也在用的型号，不会一加就是最贵的。
+  const common = new Set(Object.values(ui.board.models.bots).flatMap((x) => x.backups.map((o) => o.label)))
+  let list = m.backups.map((o) => o.label)
+  const find = (l) => options.find((o) => o.label === l) ?? m.backups.find((o) => o.label === l)
+  const paint = (focus) => {
+    const used = list.map((l) => find(l).acct), free = accts.filter((a) => !used.includes(a))
+    box.replaceChildren(...[
+      list.length ? h('ol', '', list.map((l, i) => {
+        const o = find(l), kinds = of(o.acct), sel = h('select', '', (kinds.some((k) => k.label === l) ? kinds : [o, ...kinds]).map((k) => { const n = h('option', '', full(k)); n.value = k.label; n.selected = k.label === l; return n }))
+        sel.setAttribute('aria-label', `第 ${i + 1} 个备用的型号`); sel.onchange = () => { list[i] = sel.value; paint(`sel${i}`) }; sel.dataset.key = `sel${i}`
+        return h('li', '', logo(o.icon, o.maker), h('div', '', sel, h('span', 'soft', o.cli)),
+          btn('small', '↑', () => { [list[i - 1], list[i]] = [list[i], list[i - 1]]; paint(`up${i - 1}`) }, `up${i}`, { disabled: i === 0, title: '上移', 'aria-label': `${o.name} 上移` }),
+          btn('small', '✕', () => { list.splice(i, 1); paint() }, `del${i}`, { title: '移除', 'aria-label': `移除 ${o.name}` }))
+      })) : h('p', 'soft none', '没有备用。额度用完时，派给他的活会停下来等。'),
+      free.length && h('div', 'adds', free.map((a) => { const o = of(a).find((x) => common.has(x.label)) ?? of(a)[0], twin = accts.some((x) => x !== a && of(x)[0].cli === o.cli); return btn('small', [logo(o.cliIcon, o.cli, 'mini'), `加 ${o.cli}${twin ? ` 的 ${o.name.split(' ')[0]}` : ''}`], () => { list.push(o.label); paint(`sel${list.length - 1}`) }) }))
+    ].filter(Boolean))
+    if (focus) box.querySelector(`[data-key="${focus}"]`)?.focus()
+  }
+  paint()
+  const save = async (labels, text) => { const r = await ask('bot.backups', { name: b.name, labels }); toast(text + soulWord(r)); refresh() }
+  const reset = m.custom && btn('text', '恢复默认顺序', async () => { try { await save(null, `${b.name}的备用已恢复默认`); $('sheet').close() } catch (e) { toast(e.message, true) } })
+  sheet({ title: `${b.name}的备用模型`, action: '保存', keep: true, body: [h('p', 'soft', '额度用完时，从上往下依次换。同一个账号的额度是一起用完的，所以每个账号只放一个。'), box, reset],
+    run: () => save(list, `${b.name}的备用已保存`) })
+}
+/** 上面是最近的聊天正在用的，下面一排是用完后依次换的；点备用看额度、改用。聊天里临时换过模型时，另写一行默认的。 */
+function botModel(b, m, pools, options) {
+  if (!m) return null
+  const x = m.live ?? m
+  const off = (o) => pools[o.pool]?.off, next = off(m) ? m.backups.find((o) => !off(o)) : null
+  const word = (o) => { const p = pools[o.pool], left = leftOf(p); return p?.off ? (p.until ? `${until(p.until)} 恢复` : p.reason) : left === null ? '用量未知' : `剩 ${left}%` }
+  const tone = (o) => { const left = leftOf(pools[o.pool]); return off(o) ? 'off' : left !== null && left <= 10 ? 'low' : '' }
+  const edit = btn('text', m.backups.length ? '编辑' : '加备用', () => editBackups(b, m, options), `edit${b.name}`, { 'aria-label': `编辑${b.name}的备用模型` })
+  return h('div', 'bot-model',
+    h('div', `using ${off(x) ? '' : 'on'} ${tone(x)}`, ring(x, leftOf(pools[x.pool])), h('div', '', h('b', '', x.name), h('span', 'soft', [x.maker, `用 ${x.cli} 运行`].filter(Boolean).join('，'))), h('span', 'left-word', off(x) ? '用完了' : '正在用')),
+    quota(pools[x.pool]),
+    h('div', 'between next-head', h('span', 'soft', m.live ? `最近的聊天用的是它。默认是 ${m.name}${off(m) ? '（用完了）' : ''}，新聊天和派的活用默认` : '这是默认模型，新聊天和派的活也用它'), btn('text', '更换', () => pickDefault(b, m), `pick${b.name}`, { 'aria-label': `更换${b.name}的默认模型` })),
+    h('div', 'between next-head', h('span', 'soft', next ? `派的活由 ${next.name} 顶替` : m.backups.length ? `${m.live ? '默认的' : ''}用完后依次换` : '没有备用，用完就停'), edit),
+    m.backups.length > 0 && h('ol', 'nexts', m.backups.map((o) => h('li', '', btn(`${o === next ? 'on' : ''} ${tone(o)}`, [ring(o, leftOf(pools[o.pool])), h('span', 'nm', h('b', '', o.name.split(' ')[0]), h('span', '', o.name.split(' ').slice(1).join(' '))), h('span', 'left-word', word(o))], () => swap(b, m, o, pools), `swap${b.name}${o.label}`, { title: `${o.name}，${word(o)}`, 'aria-label': `备用 ${o.name}，${o === next ? '顶替中，' : ''}${word(o)}` })))))
+}
+/** 每个头像至少留 52 宽，一行最多 8 个；放不下就换行，每行人数尽量一样。 */
+function fitWall(wall) {
+  const n = wall.children.length, room = Math.max(1, Math.min(8, Math.floor((document.documentElement.clientWidth - 24) / 52)))
+  wall.style.gridTemplateColumns = `repeat(${Math.ceil(n / Math.ceil(n / room))}, minmax(0, 1fr))`
+}
+addEventListener('resize', () => { const w = document.querySelector('.wall'); if (w) fitWall(w) })
+/** 手上的卡，或者上次做过的卡，点了直接打开。 */
+function jobRow(b) {
+  const c = ui.board.cards.find((x) => x.id === b.card), done = c ? null : ui.board.recent.find((x) => x.people.some((p) => p.who === b.name && p.state === 'done'))
+  const x = c ?? done
+  return x && [h('dt', '', c ? '手上' : '上次做'), h('dd', '', btn('text', x.title, () => openCard(x.id), `job${b.name}`), h('span', 'soft', ` ${c ? `${c.percent}%` : x.status}`))]
+}
+/** 头像的悬停提示。重画后头像换了新节点，按名字找回来，内容跟着更新。已经点开的，下面有详情，不再提示。 */
+function showTip(name) {
+  const tip = $('tip'), at = name && [...document.querySelectorAll('.wall button')].find((x) => x.dataset.key === name), b = at && name !== ui.bot && ui.board.bots.find((x) => x.name === name)
+  ui.tip = b ? name : null; tip.hidden = !b || dragging || $('home').hidden
+  if (tip.hidden) return
+  const set = ui.board.models.bots[name], m = set?.live ?? set
+  tip.replaceChildren(h('p', '', h('b', '', name), ` ${WORD(b)}${b.doing ? `：${b.doing}` : ''}`), ...(m ? [h('p', 'soft', `${m.cli}，${m.name}`)] : []))
+  const r = at.getBoundingClientRect(), wide = document.documentElement.clientWidth
+  tip.style.left = `${Math.max(8, Math.min(r.left + r.width / 2 - tip.offsetWidth / 2, wide - tip.offsetWidth - 8))}px`
+  tip.style.top = `${r.bottom + 4}px`
+}
+const tipAt = (e) => e.target.closest('.wall button')?.dataset.key ?? null
+$('team').addEventListener('pointerover', (e) => { if (e.pointerType !== 'touch') showTip(tipAt(e)) })
+$('team').addEventListener('pointerleave', () => showTip(null))
+$('team').addEventListener('pointerdown', () => showTip(null))
+$('team').addEventListener('focusin', (e) => { if (e.target.matches(':focus-visible')) showTip(tipAt(e)) })
+$('team').addEventListener('focusout', () => showTip(null))
+addEventListener('scroll', () => showTip(null), { passive: true })
+function teamNode(bots, models) {
+  const open = bots.find((b) => b.name === ui.bot)
+  const yours = (b) => b.state === 'waiting' || (b.state === 'queued' && b.approve)
+  const face = (b) => { const set = models.bots[b.name], m = set?.live ?? set; return h('span', 'face-box', badge(b, 'face'), m && logo(m.cliIcon, m.cli, `cli${models.pools[m.pool]?.off ? ' off' : ''}`)) }
+  const wall = h('div', 'wall', bots.map((b) => btn(`${b.state}${yours(b) ? ' yours' : ''}${b === open ? ' sel' : ''}`, [face(b), h('span', '', b.name.replace(/^(Alex)管家$/, '$1'))], pick(b), b.name, { 'aria-expanded': String(b === open), 'aria-label': `${b.name}，${b.state === 'idle' ? '空闲' : `${WORD(b)}，${b.doing}`}` })))
+  fitWall(wall); dragWall(wall, bots)
+  // 每次重画都接着转，不从头开始。
+  wall.style.setProperty('--spin', `-${Date.now() % 1400}ms`)
+  return [wall,
+    open && h('div', 'list', h('div', 'bot-row', h('div', 'between', h('p', '', h('b', '', open.name), ` ${open.state === 'idle' ? '现在空闲' : `${WORD(open)}：${open.doing}`}`), btn('text', '收起', pick(open), 'botclose')),
+      open.percent !== null && bar(open.percent, yours(open) ? 't-amber' : '', `${open.name} 手上的卡`),
+      h('dl', '', h('dt', '', '负责'), h('dd', '', open.role), open.duty.length > 0 && [h('dt', '', '流程里'), h('dd', '', open.duty.join('、'))], jobRow(open), h('dt', '', '上次说'), h('dd', '', open.said || '还没有记录', open.last && h('span', 'soft', ' ', timer(open.last, '', '前'))))),
+      botModel(open, models.bots[open.name], models.pools, models.options)) ].flat(9).filter(Boolean)
+}
+
+const section = (title, ...kids) => h('section', '', h('h2', '', title), kids)
+/** 每个页签里有哪些卡；详情页的上一张、下一张也按这个顺序。 */
+function cardsIn(view, d = ui.board) {
+  if (view === '已结束') return d.recent
+  if (view === '待处理') return d.cards.filter(isMine)
+  const rest = d.cards.filter((c) => !isMine(c)), needs = [...new Set(rest.filter((c) => c.need).map((c) => c.need))]
+  return [...rest.filter((c) => !c.need), ...needs.flatMap((n) => d.cards.filter((c) => c.need === n))]
+}
+function listView(d) {
+  const cards = cardsIn(ui.view, d)
+  if (ui.view === '待处理') {
+    // 默认展开第一张，处理完自动换下一张；自己收起的就不再打开。
+    if (ui.open !== null && !cards.some((c) => c.id === ui.open)) ui.open = cards[0]?.id
+    return [cards.length ? h('div', 'list', cards.map(cardNode)) : h('p', 'empty', d.cards.length ? '没有要你处理的。做完或卡住了会出现在这里。' : '现在没有开发卡。跟 Alex管家 说需求，就会出现在这里。')]
+  }
+  if (ui.view === '已结束') return [cards.length ? h('div', 'gone-box', cards.map((c) => btn('gone', [h('span', '', c.title), endTag(c.status)], () => openCard(c.id), c.id))) : h('p', 'empty', '最近 7 天没有结束的卡。')]
+  const solo = cards.filter((c) => !c.need), needs = [...new Set(cards.filter((c) => c.need).map((c) => c.need))]
+  return cards.length ? [solo.length > 0 && h('div', 'list', solo.map(cardNode)), ...needs.map((n) => groupNode(n, d.cards.filter((c) => c.need === n), d.recent))].filter(Boolean) : [h('p', 'empty', '现在没有在做的卡。')]
+}
+
+/* ---------- 详情 ---------- */
+function tabNow(d) {
+  const n = ui.more ? 40 : 8, list = d.actions.slice(0, n)
+  const quiet = d.live && !d.actions.some((a) => a.at >= d.since - 5000)
+  return [
+    quiet && h('p', 'note', `${d.people[d.now]?.who ?? '模型'} 做完这一步才会给出动作记录，期间可以在“改动”里看文件变化。`),
+    list.length ? h('ol', 'acts', list.map((a) => h('li', a.running ? 'run' : '', h('time', '', clock(a.at)), h('div', '', h('p', `k-${a.kind}`, a.text), a.detail && h('code', '', a.detail)), h('span', 'st', a.running ? '进行中' : a.by)))) : !quiet && h('p', 'empty', '还没有动作记录。'),
+    d.actions.length > n && btn('text', `再看 ${d.actions.length - n} 条`, () => { ui.more = true; draw(true) }, 'more'),
+    h('h2', '', '流程记录'),
+    h('ol', 'log', [...d.history].reverse().map((x) => h('li', '', h('time', '', x.t), h('span', '', x.x))))
+  ]
+}
+function diffNode(p) {
+  if (!p) return h('p', 'soft pad', '正在读取')
+  if (p.error) return h('p', 'pad', p.error)
+  if (p.binary) return h('p', 'soft pad', '这个文件不是文本，没法逐行看。')
+  return h('div', 'diff', h('pre', '', p.lines.map((l) => h('span', l.startsWith('@@') ? 'hunk' : l[0] === '+' ? 'plus' : l[0] === '-' ? 'minus' : '', l.startsWith('@@') ? (l.replace(/^@@.*?@@ ?/, '') || ' ') : l || ' '))), p.more ? h('p', 'soft pad', `还有 ${p.more} 行没显示`) : null)
+}
+function tabFiles(d) {
+  return [
+    overlapNote(d, true),
+    d.files.length ? h('div', 'files', d.files.map((f) => {
+      const open = ui.file === f.file
+      return h('div', '', btn('file', [h('span', '', h('b', '', short(f.file)), h('small', '', f.file.split('/').slice(0, -1).join('/'))), h('span', 'num', f.add === null ? '新文件' : [h('span', 'add', `+${f.add}`), ' ', h('span', 'del', `−${f.del}`)])], () => openFile(d.id, open ? null : f.file), f.file, { 'aria-expanded': String(open) }), open && diffNode(ui.patch))
+    })) : h('p', 'empty', '还没有改动文件。')
+  ]
+}
+const VIA = { DeepSeek: 'OpenCode', Gemini: 'Antigravity', Claude: 'Claude Code' }
+function tabWho(d) {
+  const first = [{ who: '你', img: null, session: false, state: 'done', job: '提需求' }, d.need ? { who: '汪参谋', img: 'pm', state: 'done', job: '拆卡' } : { who: 'Alex管家', img: 'alex', state: 'done', job: '开卡' }]
+  const job = { 定范围: '定范围', 写代码: '写代码、自己测试', 审查: '审查代码', 审外观: '审页面外观', 验收: '验收整个需求', 你批准: '批准合并' }
+  const st = (p) => (p.state === 'done' ? (p.secs ? `用时 ${spent(p.secs)}` : '已完成') : p.state === 'todo' ? '还没开始' : d.status === '卡住' ? '卡在这里' : d.status === '已取消' ? '停在这里' : p.step === '你批准' ? '等你' : '进行中')
+  return [
+    h('ol', 'duty', [...first, ...d.people].map((p) => h('li', p.state, badge(p, 'tiny'), h('div', '', h('b', '', p.who ?? '开始时分配'), h('span', '', `${p.job ?? job[p.step] ?? p.step}${p.session ? `，在专案里${modelOf(p) ? `用 ${modelOf(p)}${VIA[modelOf(p)] ? `（${VIA[modelOf(p)]}）` : ''}` : ''}` : p.step && p.step !== '你批准' ? '，在自己聊天里' : ''}`)), h('span', 'st', st(p), p.tokens ? h('small', '', `${wan(p.tokens)} token`) : null)))),
+    d.worktree && [h('h2', '', '代码改在哪'), h('p', 'soft where', `这张卡专用的专案副本，不在任何 bot 自己的文件夹里：${d.worktree}`)],
+    d.links.length && [h('h2', '', '有关联的卡'), h('div', 'gone-box', d.links.map((x) => btn(`gone ${TONE[x.status] ?? ''}`, [h('span', '', h('small', '', x.rel), x.title), endTag(x.status)], () => openCard(x.id), x.id)))],
+    d.ask && [h('h2', '', '需求'), h('p', 'ask', d.ask)]
+  ]
+}
+function tabChecks(d) {
+  return [
+    d.checks.length ? h('ul', 'checks', d.checks.map((x) => h('li', x.ok ? 't-green' : 't-red', h('b', '', x.ok ? '通过' : '没过'), h('div', '', h('p', '', x.title), h('code', '', x.cmd), x.tail && (x.ok ? h('p', 'soft', x.tail) : h('pre', 'tail', x.tail)))))) : h('p', 'empty', '还没跑到测试。'),
+    d.review && [h('h2', '', `代码审查：${d.review.by} ${d.review.pass ? '通过' : '打回'}`), h('p', 'ask', d.review.text)],
+    d.outside.map((x) => [h('h2', '', `${x.step}：${x.who}${x.by ? `（${x.by}）` : ''} ${x.pass ? '通过' : '打回'}`), x.text && h('p', 'ask', x.text)]),
+    d.design && [h('h2', '', `${d.people.find((p) => p.step === '审外观')?.who ?? 'UI姐'} 的结论`), h('p', 'ask', d.design.text)],
+    d.shots.length && h('div', 'shots', d.shots.map((n) => { const src = ui.shots.get(`${d.id}/${n}`); return src ? btn(`shot${ui.zoom === n ? ' big' : ''}`, Object.assign(h('img'), { src, alt: `UI姐 的截图 ${n}` }), () => { ui.zoom = ui.zoom === n ? null : n; draw(true) }, n, { 'aria-label': ui.zoom === n ? '缩小截图' : '放大截图' }) : h('div', 'shot wait') }))
+  ]
+}
+const TABS = { 动态: tabNow, 改动: tabFiles, 分工: tabWho, 测试: tabChecks }
+
+function pager(d) {
+  const ids = cardsIn(ui.view).map((c) => c.id), i = ids.indexOf(d.id)
+  if (i < 0 || ids.length < 2) return h('span', 'soft', d.id)
+  const go = (n, label) => btn('', label, () => openCard(ids[n], ui.tab), `page${label}`, { disabled: !ids[n] })
+  return h('div', 'row', go(i - 1, '上一张'), h('span', 'soft', `${i + 1}/${ids.length}`), go(i + 1, '下一张'))
+}
+function detailView(d) {
+  if (!d) return [btn('back', '返回', goHome, 'back'), h('p', 'soft pad', '正在读取')]
+  const job = busyJob(d), closed = ['已合并', '已取消'].includes(d.status)
+  const v = d.preview
+  const acts = closed ? null : d.status === '待批准' ? [btn('drop', '丢弃', () => discard(d), 'drop', { disabled: !!job }), btn('', '打回', () => reject(d), 'reject', { disabled: !!job }), btn('main yours', job ? JOB[job.action] : '批准合并', () => approve(d), 'approve', { disabled: !!job })]
+    : d.status === '卡住' ? [btn('', '取消', () => cancel(d), 'cancel', { disabled: !!job }), btn('main', job ? JOB[job.action] : '重试', () => retry(d), 'retry', { disabled: !!job })]
+      : [btn('', job ? JOB[job.action] : '取消这张卡', () => cancel(d), 'cancel', { disabled: !!job })]
+  return [
+    h('div', 'bar-top', btn('back', '返回', goHome, 'back'), pager(d)),
+    h('div', `hero ${toneOf(d)}`, badge(holder(d), 'large'), h('div', 'lead', h('h1', '', d.title), stateLine(d), h('span', 'pct', `${d.percent}%，${d.id}`)), stepsRow(d), jobError(d), d.problem && h('p', 'note', d.problem)),
+    d.canPreview && !closed && d.files.length ? h('div', 'try', h('div', '', h('b', '', v ? `${v.name}已启动` : '看实际效果'), h('p', 'soft', v ? v.url : `启动这张卡的${d.canPreview.name}页面`), (v?.note || d.canPreview.note) && h('p', 'soft', v?.note || d.canPreview.note)),
+      h('div', 'row', v ? [btn('', '停止', async () => { await ask('preview.stop', { id: d.id }).catch((e) => toast(e.message, true)); await loadDetail(); draw(true) }, 'pstop'), btn('main', '打开', () => show(v.url), 'popen')] : btn('main', '启动', (e) => preview(d, e.currentTarget), 'pstart'))) : null,
+    h('nav', 'tabs', Object.keys(TABS).map((t) => btn(ui.tab === t ? 'sel' : '', t === '改动' && d.files.length ? `改动 ${d.files.length}` : t, () => { ui.tab = t; ui.more = false; loadShots(); draw(true) }, `tab${t}`, { 'aria-pressed': String(ui.tab === t) }))),
+    h('div', 'pane', TABS[ui.tab](d).flat(3).filter(Boolean)),
+    acts && h('div', 'dock', acts)
+  ].filter(Boolean)
+}
+
+/* ---------- 用量 ---------- */
+/** 每个账号一块：什么 CLI、跑哪些模型、还剩多少、谁在用。 */
+function accounts({ models: m }) {
+  const all = [...Object.entries(m.bots).flatMap(([bot, x]) => [x, x.live].filter(Boolean).map((o) => ({ ...o, bot }))), ...m.chains.flatMap((c) => c.list)]
+  return Object.values(m.pools).map((p) => {
+    const mine = all.filter((x) => x.pool === p.pool), kinds = [...new Map(mine.map((x) => [x.name, x])).values()], who = [...new Set(mine.map((x) => x.bot).filter(Boolean))]
+    return h('div', 'acct', h('div', 'who-model', logo(mine[0].cliIcon, mine[0].cli), h('div', '', h('b', '', mine[0].cli), kinds.map((x) => h('span', 'kind', logo(x.icon, x.maker, 'mini'), [x.maker, x.name].filter(Boolean).join(' ')))),
+      p.marked && btn('small', '现在恢复', async () => { try { await ask('pool.clear', { pool: p.pool }); toast(`${mine[0].cli} 已恢复使用`); refresh() } catch (e) { toast(e.message, true) } }, `pool${p.pool}`)),
+      quota(p), h('p', 'soft', who.length ? `${who.join('、')}在用` : '现在没有 bot 用，只作备用'))
+  })
+}
+const chainRow = (c, pools) => h('div', 'flow', h('p', '', c.title), h('ol', '', c.list.map((o) => h('li', o.label === c.now ? 'on' : pools[o.pool]?.off ? 'off' : '', logo(o.icon, o.maker, 'mini'), h('span', '', o.name)))))
+function usageView(s, d) {
+  return [section('账号额度', h('div', 'panel', accounts(d))),
+    d.models.chains.length ? section('专案里用哪个模型', h('div', 'panel', d.models.chains.map((c) => chainRow(c, d.models.pools)), h('p', 'soft next', '加粗的是现在会用的。前面的用完了，自动换后面的。'))) : null,
+    ...statsView(s)].filter(Boolean)
+}
+function statsView(s) {
+  if (!s) return [h('p', 'soft pad', '正在读取')]
+  if (s.error) return [h('p', 'note t-red', s.error)]
+  const max = Math.max(1, ...s.days.map((d) => d.tokens)), top = Math.max(1, ...s.models.map((m) => m.tokens))
+  return [
+    section('专案最近 7 天', h('div', 'panel', h('p', 'big', wan(s.days.reduce((n, d) => n + d.tokens, 0)), h('small', '', ' token')), h('p', 'soft', '只算专案里的开发和审查，不含 bot 聊天。'),
+      h('ol', 'days', s.days.map((d, n) => { const i = h('i'); i.style.height = `${Math.max(d.tokens ? 4 : 2, Math.round((d.tokens / max) * 84))}px`; return h('li', n === s.days.length - 1 ? 'today' : '', h('span', '', d.tokens ? wan(d.tokens) : ''), i, h('time', '', d.day.replace(/^0/, '').replace('-0', '-').replace('-', '/'))) })))),
+    section('各模型的表现', h('div', 'panel', s.models.length ? s.models.map((m) => h('div', 'model', h('div', 'between', h('b', 'named', LOGO[m.name] && logo(LOGO[m.name], m.name, 'mini'), m.name), h('span', '', wan(m.tokens))), bar(Math.round((m.tokens / top) * 100), '', `${m.name} 用量`),
+      h('p', 'soft', [m.dev && `写代码 ${m.dev} 张，${m.first} 张一次做对`, m.reviews && `审查 ${m.reviews} 次，打回 ${m.rejects} 次`].filter(Boolean).join('；')))) : h('p', 'soft', '还没有记录。'),
+      s.cards ? h('p', 'soft next', `共 ${s.cards} 张卡，平均每张 ${wan(Math.round(s.tokens / s.cards))} token。${s.cards < 10 ? '卡还不多，数字仅供参考。' : ''}`) : null))
+  ]
+}

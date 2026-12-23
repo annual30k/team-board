@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="zh-Hans">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width" />
+    <title>团队进度</title>
+    <link rel="stylesheet" href="./board.css" />
+  </head>
+  <body>
+    <p id="error" role="alert" hidden></p>
+    <div id="home">
+      <header>
+        <div><h1 id="summary">正在读取</h1><span id="live" class="live">实时</span></div>
+        <div><p id="sub"></p><button type="button" class="text" id="toflow" data-key="toflow">流程分工</button></div>
+      </header>
+      <div id="notice"></div>
+      <div id="team"></div>
+      <nav class="tabs" id="tabs" aria-label="页面"></nav>
+      <main id="list"></main>
+      <main id="usage" hidden></main>
+    </div>
+    <main id="detail" hidden></main>
+    <main id="flow" hidden></main>
+    <main id="setup" hidden></main>
+    <dialog id="sheet" aria-labelledby="sheet-title"></dialog>
+    <div id="tip" role="tooltip" hidden></div>
+    <div id="toast" role="status" aria-live="polite"></div>
+    <script src="./ui.js"></script>
+    <script src="./drag.js"></script>
+    <script src="./views.js"></script>
+    <script src="./flow.js"></script>
+    <script src="./setup.js"></script>
+    <script src="./board.js"></script>
+  </body>
+</html>
