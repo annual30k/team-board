@@ -1,4 +1,4 @@
-const ui = { view: null, open: undefined, board: null, stats: null, flow: null, card: null, detail: null, tab: '动态', bot: null, file: null, patch: null, more: false, zoom: null, shots: new Map(), faces: new Map(), seen: new Set(), notes: {}, seenAt: null, away: null, busy: null, starting: null, scroll: 0 }
+const ui = { view: null, open: undefined, board: null, stats: null, flow: null, card: null, detail: null, tab: '动态', bot: null, file: null, patch: null, more: false, zoom: null, shots: new Map(), faces: new Map(), seen: new Set(), notes: {}, checks: {}, seenAt: null, away: null, busy: null, starting: null, scroll: 0 }
 let shown = '', pressing = false
 addEventListener('pointerdown', () => { pressing = true })
 for (const e of ['pointerup', 'pointercancel', 'blur']) addEventListener(e, () => setTimeout(() => { pressing = false }, 60))
@@ -32,7 +32,7 @@ const known = (id) => { const c = [...ui.board.cards, ...ui.board.recent].find((
 async function openCard(id, tab) {
   if (!ui.card) ui.scroll = scrollY
   const first = known(id); tab ??= first?.status === '待批准' ? '结果' : '动态'
-  Object.assign(ui, { card: id, detail: first, tab, file: null, patch: null, more: false, zoom: null })
+  Object.assign(ui, { card: id, detail: first, tab, file: null, patch: null, more: false, checks: {}, zoom: null })
   draw(true); scrollTo(0, 0); document.querySelector('#detail .back')?.focus({ preventScroll: true })
   await loadDetail()
   if (ui.card !== id) return

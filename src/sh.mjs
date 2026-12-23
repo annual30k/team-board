@@ -44,4 +44,6 @@ export function cached(key, ms, fn) {
 }
 export const forget = (key) => memo.delete(key)
 export const cut = (s, n) => { s = String(s ?? '').replace(/\s+/g, ' ').trim(); return s.length > n ? s.slice(0, n) + '…' : s }
+/** 和 cut 一样限长，但换行和缩进都留着，给 Markdown 用。 */
+export const whole = (s, n) => { s = String(s ?? '').trim(); return s.length > n ? s.slice(0, n) + '…' : s }
 export const ID = /^D-\d{8}-\d{2,3}$/

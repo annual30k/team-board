@@ -75,16 +75,16 @@ const plainWant = (t) => (t ?? '').replace(/^#+\s*/gm, '').replace(/\n{2,}/g, '\
 function tabResult(d) {
   const ok = d.checks.filter((x) => x.ok).length, bad = d.checks.length - ok
   const row = (good, title, text, go) => h('li', good ? 'good' : good === null ? 'bad mild' : 'bad', h('i'), h('div', '', h('b', '', title), text && h('p', 'soft clamp', text)), go && btn('text', '细看', go, null, { 'aria-label': `细看${title}` }))
-  const see = (tab) => () => { ui.tab = tab; loadShots(); draw(true) }
+  const see = (tab, key) => () => { ui.tab = tab; if (key) ui.checks[key] = true; loadShots(); draw(true) }
   const clash = (d.overlaps ?? []).filter((o) => o.conflict !== false)
   return [
     h('p', 'want', plainWant(d.ask) || d.title),
     shotsBox(d),
     h('ul', 'result',
       d.checks.length ? row(!bad, bad ? `${bad} 项测试没过` : `${ok} 项测试通过`, bad ? d.checks.find((x) => !x.ok).title : '', see('测试')) : row(false, '没有测试记录', '', null),
-      d.review && row(d.review.pass, `审查${d.review.pass ? '通过' : '打回'}，${d.people.find((p) => p.step === '审查')?.who ?? ''}（${d.review.by}）`, d.review.text, see('测试')),
-      d.design && row(!/^打回/.test(d.design.text), `审外观，${d.people.find((p) => p.step === '审外观')?.who ?? 'UI姐'}`, d.design.text, see('测试')),
-      d.outside.map((x) => row(x.pass, `${x.step}${x.pass ? '通过' : '打回'}，${x.who}`, x.text, see('测试'))),
+      d.review && row(d.review.pass, `审查${d.review.pass ? '通过' : '打回'}，${d.people.find((p) => p.step === '审查')?.who ?? ''}（${d.review.by}）`, d.review.text, see('测试', '审查')),
+      d.design && row(!/^打回/.test(d.design.text), `审外观，${d.people.find((p) => p.step === '审外观')?.who ?? 'UI姐'}`, d.design.text, see('测试', '审外观')),
+      d.outside.map((x) => row(x.pass, `${x.step}${x.pass ? '通过' : '打回'}，${x.who}`, x.text, see('测试', x.step))),
       row(clash.some((o) => o.conflict) ? false : clash.length ? null : true, clash.some((o) => o.conflict) ? '合并时会冲突' : clash.length ? '有别的改动碰到同一个文件' : '和别的改动没有冲突', clash.length ? '' : `合并到本地 ${d.base}，不会推送`, null)),
     clash.length > 0 && overlapNote(d),
     h('h2', '', filesLine(d) ?? '没有改动文件'),

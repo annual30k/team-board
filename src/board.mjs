@@ -8,7 +8,7 @@ import { crew, duties, readFlow } from './flow.mjs'
 import { actions } from './live.mjs'
 import { readBots, readModels, withLive } from './models.mjs'
 import { choose, config, current, sweep } from './preview.mjs'
-import { ID, TEAM, cached, cut, orca, run } from './sh.mjs'
+import { ID, TEAM, cached, cut, orca, run, whole } from './sh.mjs'
 
 export const BOTS = [
   { id: null, name: 'Alex管家', role: '接需求、找你批准', img: 'alex' },
@@ -102,10 +102,17 @@ export function cardView(s, md, now = Date.now()) {
     live: RUNNING.includes(s.status) && !stopped, stopped, fixes: s.fixes ?? 0, problem, why, talk: !!s.live,
     tokens: (s.usage ?? []).reduce((n, u) => n + (u.in ?? 0) + (u.cached ?? 0) + (u.out ?? 0), 0),
     ...p, people: people(s, p),
-    last: plain(last), history: (s.history ?? []).map(([t, x]) => ({ t: t.slice(6, 11), day: t.slice(0, 5), x: plain(x) }))
+    last: plain(last), history: (s.history ?? []).map(([t, x]) => ({ t: t.slice(6, 11), day: t.slice(0, 5), at: whenOf(t, (s.updated ?? s.since ?? Date.now() / 1000) * 1000), x: plain(x) }))
   }
 }
 
+/** 记录里只有月日和时间，年份按卡最后更新的时间补；跨年的往前退一年。 */
+export function whenOf(t, ref) {
+  const [, m, d, h, i, s] = t.match(/^(\d+)-(\d+) (\d+):(\d+)(?::(\d+))?/) ?? []
+  if (!m) return ref
+  const at = (y) => new Date(y, m - 1, +d, +h, +i, +(s ?? 0)).getTime(), y = new Date(ref).getFullYear()
+  return at(y) > ref + 864e5 ? at(y - 1) : at(y)
+}
 const mdOf = (team, id) => readFile(join(team, 'tasks', `${id}.md`), 'utf8').catch(() => '')
 
 /** 所有卡的原始状态。正在写入的半个文件跳过，下次刷新再读。 */
@@ -194,7 +201,7 @@ export async function readDetail(id, team = TEAM) {
   const cfg = await config(s), can = choose(cfg, c.files, md)
   return {
     ...c, base: s.base, branch: s.branch, worktree: (existsSync(s.worktree ?? '') ? s.worktree : '').replace(process.env.HOME ?? '\0', '~'), actions: await actions(s, c.live),
-    ask: cut(md.replace(/^---[\s\S]*?\n---\n/, ''), 1500) || cut(await readFile(s.ask ?? '', 'utf8').catch(() => ''), 1500),
+    ask: whole(md.replace(/^---[\s\S]*?\n---\n/, ''), 20000) || whole(await readFile(s.ask ?? '', 'utf8').catch(() => ''), 20000),
     checks: (s.checks ?? []).map((x) => ({ title: x.title, cmd: x.cmd, ok: x.ok, tail: x.ok ? cut(x.tail.split('\n').filter(Boolean).at(-1), 100) : x.tail })),
     review: s.review ? { by: modelName(s.review.model), pass: s.review.verdict === 'PASS', text: tidy(s.review.text) } : null,
     design: design ? { text: cut(tidy(design.split('\n')[0]).replace(/^结论：/, ''), 300) } : null, shots,

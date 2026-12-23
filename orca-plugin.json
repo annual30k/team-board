@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "team-board",
   "name": "团队进度",
-  "version": "0.13.0",
+  "version": "0.15.0",
   "description": "看每个 bot 在做什么、每张开发卡走到哪一步；可以在面板里批准合并、打回、重试、取消和启动预览；也能把整套工作流搬到另一台电脑。",
   "engines": { "orca": ">=1.4.246" },
   "execution": "trusted-worker",

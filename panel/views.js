@@ -257,21 +257,55 @@ function listView(d) {
     if (ui.open !== null && !cards.some((c) => c.id === ui.open)) ui.open = cards[0]?.id
     return [cards.length ? h('div', 'list', cards.map(cardNode)) : h('p', 'empty', d.cards.length ? '没有要你处理的。做完或卡住了会出现在这里。' : '现在没有开发卡。跟 Alex管家 说需求，就会出现在这里。')]
   }
-  if (ui.view === '已结束') return [cards.length ? h('div', 'gone-box', cards.map((c) => btn('gone', [h('span', '', c.title, c.why && h('small', '', c.why)), endTag(c.status)], () => openCard(c.id), c.id))) : h('p', 'empty', '最近 7 天没有结束的卡。')]
+  if (ui.view === '已结束') return endedView(cards)
   const solo = cards.filter((c) => !c.need), needs = [...new Set(cards.filter((c) => c.need).map((c) => c.need))]
   return cards.length ? [solo.length > 0 && byId('solo', h('div', 'list', solo.map(cardNode))), ...needs.map((n) => groupNode(n, d.cards.filter((c) => c.need === n), d.recent))].filter(Boolean) : [h('p', 'empty', '现在没有在做的卡。')]
 }
 
+/** 结束的卡按结果分两组：先看做成了什么，再看哪些没做、为什么。 */
+function endedNode(c) {
+  const p = c.people.find((x) => x.step === '写代码') ?? c.people[0], secs = c.people.reduce((n, x) => n + x.secs, 0), ok = c.status === '已合并'
+  const meta = [`${dayOf(c.updated)} ${clock(c.updated)}`, ok ? null : `停在${c.steps[c.now] === '你批准' ? '等你批准' : c.steps[c.now]}`, secs > 0 && `模型跑了 ${spent(secs)}`].filter(Boolean).join('，')
+  return btn(`gone ended${ok ? '' : ' dropped'}`, [badge(p, 'mid'), h('div', 'lead', h('h3', '', c.title), h('p', 'soft', meta), !ok && h('p', c.why ? 'why' : 'soft', c.why ? `原因：${c.why}` : '没写原因'))], () => openCard(c.id), c.id)
+}
+function endedView(cards) {
+  if (!cards.length) return [h('p', 'empty', '最近 7 天没有结束的卡。')]
+  return ['已合并', '已取消'].map((s) => [s, cards.filter((c) => c.status === s)]).filter(([, l]) => l.length).map(([s, l]) => byId(s, h('section', 'ended-box', h('h2', '', s, h('span', 'soft', ` ${l.length}`)), h('div', 'list', l.map(endedNode)))))
+}
+
 /* ---------- 详情 ---------- */
+/** 时间线：最新的在最上面，按天分段。rows 每项 { at, id, cls, body, st }，已按新到旧排好。 */
+const dayOf = (ms) => { const n = Math.round((new Date().setHours(0, 0, 0, 0) - new Date(ms).setHours(0, 0, 0, 0)) / 864e5); return n === 0 ? '今天' : n === 1 ? '昨天' : new Date(ms).toLocaleDateString('zh-CN', { month: 'long', day: 'numeric' }) }
+const waited = (ms) => { const m = Math.round(ms / 6e4); return m < 60 ? `${m} 分钟` : `${Math.round(m / 60)} 小时` }
+function timeline(rows) {
+  const days = []
+  for (const r of rows) { const day = dayOf(r.at); if (days.at(-1)?.day !== day) days.push({ day, rows: [] }); days.at(-1).rows.push(r) }
+  return days.map(({ day, rows: list }) => [
+    (days.length > 1 || day !== '今天') && byId(`day${day}`, h('p', 'day', day)),
+    byId(`tl${day}`, h('ol', 'tl', list.flatMap((r, i) => {
+      const next = list[i + 1], idle = next ? r.at - next.at : 0
+      return [byId(r.id, h('li', r.cls, r.fold ? h('span') : h('time', '', clock(r.at)), h('i'), r.body, r.st && h('span', 'st', r.st))),
+        idle >= 10 * 6e4 && byId(`gap${r.id}`, h('li', 'gap', h('span'), h('i'), h('span', 'soft', `隔了 ${waited(idle)}`)))]
+    }))) ])
+}
+const moodOf = (x) => (/没通过|没过|打回|卡住|失败|冲突|中断|没有/.test(x) ? 'bad' : /通过|已合并|同意/.test(x) ? 'good' : '')
+/** 流程走到哪一步是大圆点，两步之间的具体动作是小圆点；动作多了收起来，点开再看。 */
 function tabNow(d) {
-  const n = ui.more ? 40 : 8, list = d.actions.slice(0, n)
   const quiet = d.live && !d.actions.some((a) => a.at >= d.since - 5000)
+  const steps = d.history.map((x, n) => ({ at: x.at, id: `h${n}`, cls: `mile ${moodOf(x.x)}`, body: h('p', '', x.x) })).reverse()
+  const acts = d.actions.map((a) => ({ at: a.at, id: `a${a.at}${a.text}`, act: true, cls: a.running ? 'run' : '', body: h('div', '', h('p', `k-${a.kind}`, a.text), a.detail && h('code', '', a.detail)), st: a.running ? '进行中' : a.by }))
+  const all = [...steps, ...acts].sort((a, b) => b.at - a.at), rows = []
+  for (let i = 0; i < all.length;) {
+    if (!all[i].act) { rows.push(all[i++]); continue }
+    let j = i; while (all[j]?.act) j++
+    const seg = all.slice(i, j), key = `fold${all[j]?.id ?? ''}`, open = seg.length <= 5 || ui.more?.includes?.(key)
+    rows.push(...(open ? seg : seg.slice(0, 3)))
+    if (!open) rows.push({ at: seg.at(-1).at, id: key, fold: true, cls: 'fold', body: btn('text', `还有 ${seg.length - 3} 个动作`, () => { ui.more = [...(ui.more || []), key]; draw(true) }, key) })
+    i = j
+  }
   return [
     quiet && h('p', 'note', `${d.people[d.now]?.who ?? '模型'} 做完这一步才会给出动作记录，期间可以在“改动”里看文件变化。`),
-    list.length ? h('ol', 'acts', list.map((a) => h('li', a.running ? 'run' : '', h('time', '', clock(a.at)), h('div', '', h('p', `k-${a.kind}`, a.text), a.detail && h('code', '', a.detail)), h('span', 'st', a.running ? '进行中' : a.by)))) : !quiet && h('p', 'empty', '还没有动作记录。'),
-    d.actions.length > n && btn('text', `再看 ${d.actions.length - n} 条`, () => { ui.more = true; draw(true) }, 'more'),
-    h('h2', '', '流程记录'),
-    h('ol', 'log', [...d.history].reverse().map((x) => h('li', '', h('time', '', x.t), h('span', '', x.x))))
+    rows.length ? timeline(rows) : h('p', 'empty', '还没有记录。')
   ]
 }
 function diffNode(p) {
@@ -292,23 +326,39 @@ function tabFiles(d) {
   ]
 }
 const VIA = { DeepSeek: 'OpenCode', Gemini: 'Antigravity', Claude: 'Claude Code' }
+/** 谁做了哪一步，时间花在谁身上。顺序和上面的进度条一致。 */
 function tabWho(d) {
-  const first = [{ who: '你', img: null, session: false, state: 'done', job: '提需求' }, d.need ? { who: '汪参谋', img: 'pm', state: 'done', job: '拆卡' } : { who: 'Alex管家', img: 'alex', state: 'done', job: '开卡' }]
   const job = { 定范围: '定范围', 写代码: '写代码、自己测试', 审查: '审查代码', 审外观: '审页面外观', 验收: '验收整个需求', 你批准: '批准合并' }
-  const st = (p) => (p.state === 'done' ? (p.secs ? `用时 ${spent(p.secs)}` : '已完成') : p.state === 'todo' ? '还没开始' : d.status === '卡住' ? '卡在这里' : d.status === '已取消' ? '停在这里' : p.step === '你批准' ? '等你' : '进行中')
+  const st = (p) => (p.state === 'done' ? (p.secs ? spent(p.secs) : '已完成') : p.state === 'todo' ? '还没开始' : d.status === '卡住' ? '卡在这里' : d.status === '已取消' ? '停在这里' : p.step === '你批准' ? '等你' : '进行中')
+  const secs = d.people.reduce((n, p) => n + p.secs, 0), tokens = d.people.reduce((n, p) => n + p.tokens, 0), top = Math.max(1, ...d.people.map((p) => p.secs))
+  const where = (p) => (p.session ? `在专案里${modelOf(p) ? `用 ${modelOf(p)}${VIA[modelOf(p)] ? `（${VIA[modelOf(p)]}）` : ''}` : ''}` : p.step !== '你批准' ? '在自己聊天里' : '')
   return [
-    h('ol', 'duty', [...first, ...d.people].map((p) => h('li', p.state, badge(p, 'tiny'), h('div', '', h('b', '', p.who ?? '开始时分配'), h('span', '', `${p.job ?? job[p.step] ?? p.step}${p.session ? `，在专案里${modelOf(p) ? `用 ${modelOf(p)}${VIA[modelOf(p)] ? `（${VIA[modelOf(p)]}）` : ''}` : ''}` : p.step && p.step !== '你批准' ? '，在自己聊天里' : ''}`)), h('span', 'st', st(p), p.tokens ? h('small', '', `${wan(p.tokens)} token`) : null)))),
+    h('p', 'soft hint', `你提的需求，${d.need ? '汪参谋 拆的卡' : 'Alex管家 开的卡'}。${secs ? `模型一共跑了 ${spent(secs)}${tokens ? `，${wan(tokens)} token` : ''}。` : ''}`),
+    h('ol', 'duty', d.people.map((p) => byId(p.step, h('li', p.state, badge(p, 'mid'), h('div', '',
+      h('div', 'between', h('b', '', p.who ?? '开始时分配'), h('span', 'st', st(p))),
+      h('p', 'soft', [job[p.step] ?? p.step, where(p)].filter(Boolean).join('，')),
+      p.secs > 0 && h('div', 'spent', bar(Math.max(2, Math.round((p.secs / top) * 100)), '', `${p.who} 用时 ${spent(p.secs)}`), p.tokens > 0 && h('small', 'soft', `${wan(p.tokens)} token`))))))),
     d.worktree && [h('h2', '', '代码改在哪'), h('p', 'soft where', `这张卡专用的专案副本，不在任何 bot 自己的文件夹里：${d.worktree}`)],
-    d.links.length && [h('h2', '', '有关联的卡'), h('div', 'gone-box', d.links.map((x) => btn(`gone ${TONE[x.status] ?? ''}`, [h('span', '', h('small', '', x.rel), x.title), endTag(x.status)], () => openCard(x.id), x.id)))],
-    d.ask && [h('h2', '', '需求'), h('p', 'ask', d.ask)]
+    d.links.length > 0 && [h('h2', '', '有关联的卡'), h('div', 'gone-box', d.links.map((x) => btn(`gone ${TONE[x.status] ?? ''}`, [h('span', '', h('small', '', x.rel), x.title), endTag(x.status)], () => openCard(x.id), x.id)))],
+    d.ask && [h('h2', '', '需求'), md(d.ask)]
   ]
 }
+/** 检查清单：没过的排最前面并展开，过了的收起来，点一下看全部。 */
 function tabChecks(d) {
+  const who = (step) => d.people.find((p) => p.step === step)?.who, tailOf = (s) => (s ?? '').trim().split('\n').at(-1)
+  const list = [...d.checks.map((x, n) => ({ key: `cmd${n}`, ok: x.ok, title: x.title, brief: x.ok ? tailOf(x.tail) : '', full: [h('code', '', x.cmd), x.tail && h('pre', 'tail', x.tail)] })),
+    d.review && { key: '审查', ok: d.review.pass, title: '代码审查', by: `${who('审查') ?? '审查'}（${d.review.by}）`, text: d.review.text },
+    d.design && { key: '审外观', ok: !/^打回/.test(d.design.text), title: '审外观', by: who('审外观') ?? 'UI姐', text: d.design.text },
+    ...d.outside.map((x) => ({ key: x.step, ok: x.pass, title: x.step, by: `${x.who}${x.by ? `（${x.by}）` : ''}`, text: x.text }))].filter(Boolean)
+  if (!list.length) return [h('p', 'empty', '还没跑到测试。'), shotsBox(d)]
+  const bad = list.filter((x) => !x.ok), ok = list.filter((x) => x.ok)
   return [
-    d.checks.length ? h('ul', 'checks', d.checks.map((x) => h('li', x.ok ? 't-green' : 't-red', h('b', '', x.ok ? '通过' : '没过'), h('div', '', h('p', '', x.title), h('code', '', x.cmd), x.tail && (x.ok ? h('p', 'soft', x.tail) : h('pre', 'tail', x.tail)))))) : h('p', 'empty', '还没跑到测试。'),
-    d.review && [h('h2', '', `代码审查：${d.review.by} ${d.review.pass ? '通过' : '打回'}`), h('p', 'ask', d.review.text)],
-    d.outside.map((x) => [h('h2', '', `${x.step}：${x.who}${x.by ? `（${x.by}）` : ''} ${x.pass ? '通过' : '打回'}`), x.text && h('p', 'ask', x.text)]),
-    d.design && [h('h2', '', `${d.people.find((p) => p.step === '审外观')?.who ?? 'UI姐'} 的结论`), h('p', 'ask', d.design.text)],
+    h('h2', '', bad.length ? [h('span', 't-red', `${bad.length} 项没过`), ok.length > 0 && `，${ok.length} 项通过`] : `${ok.length} 项全部通过`),
+    h('ul', 'result fold-list', [...bad, ...ok].map((x) => {
+      const open = ui.checks[x.key] ?? !x.ok
+      return byId(x.key, h('li', x.ok ? 'good' : 'bad', btn('check', [h('i'), h('span', '', h('b', '', x.title), x.by && h('span', 'soft', ` ${x.by}`), !open && (x.brief || x.text) && h('span', 'soft clamp', x.brief || x.text)), h('span', 'turn')], () => { ui.checks[x.key] = !open; draw(true) }, `check${x.key}`, { 'aria-expanded': String(open) }),
+        open && h('div', 'full', x.full ?? h('p', 'ask', x.text || '没写说明。'))))
+    })),
     shotsBox(d)
   ]
 }
@@ -335,7 +385,7 @@ function detailView(d) {
     d.canPreview && !closed && d.files.length ? h('div', 'try', h('div', '', h('b', '', v ? `${v.name}已启动` : '看实际效果'), h('p', 'soft', v ? v.url : `启动这张卡的${d.canPreview.name}页面`), (v?.note || d.canPreview.note) && h('p', 'soft', v?.note || d.canPreview.note)),
       h('div', 'row', v ? [btn('', '停止', async () => { await ask('preview.stop', { id: d.id }).catch((e) => toast(e.message, true)); await loadDetail(); draw(true) }, 'pstop'), btn('main', '打开', () => show(v.url), 'popen')] : btn('main', ui.starting === d.id ? '正在启动，约 10 秒' : '启动', () => preview(d), 'pstart', { disabled: ui.starting === d.id }))) : null,
     h('nav', 'tabs', tabs.map((t) => btn(tab === t ? 'sel' : '', t === '改动' && d.files.length ? `改动 ${d.files.length}` : t, () => { ui.tab = t; ui.more = false; loadShots(); draw(true) }, `tab${t}`, { 'aria-pressed': String(tab === t) }))),
-    byId(`${d.id}${tab}`, h('div', 'pane', d.partial ? h('p', 'soft wait-text', '正在读取') : TABS[tab](d))),
+    byId(`${d.id}${tab}`, h('div', 'pane', d.partial ? h('p', 'soft wait-text', '正在读取') : TABS[tab](d).flat(3).filter(Boolean))),
     acts && byId(`dock${d.id}`, h('div', 'dock', acts))
   ].filter(Boolean)
 }
