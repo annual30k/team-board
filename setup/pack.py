@@ -132,6 +132,7 @@ def main():
         for f in glob.glob(f"{SKILLS}/{s}/**/*", recursive=True):
             if os.path.isfile(f) and (f.endswith(".md") or "LICENSE" in os.path.basename(f)):
                 d = f"{P}/skills/{os.path.relpath(f, SKILLS)}"; os.makedirs(os.path.dirname(d), exist_ok=True); shutil.copy(f, d)
+    shutil.copytree(f"{HERE}/licenses", f"{P}/skills", dirs_exist_ok=True)  # 别人写的资料要带许可证
     # 面板自己
     shutil.copytree(BOARD, PLUG, dirs_exist_ok=True, ignore=shutil.ignore_patterns("kit", "test", "*.test.mjs", ".git*", ".orca", ".DS_Store", "node_modules", "__pycache__"))
     f = f"{PLUG}/src/board.mjs"; t = re.sub(r"\{ id: '[0-9a-f-]{36}', ", "{ id: null, ", read(f)); open(f, "w", encoding="utf-8").write(t)
