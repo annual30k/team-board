@@ -143,7 +143,7 @@ def main():
     # 检查：不许有项目内容、本机路径、没换掉的编号
     found, third = [], (f"{P}/skills/", f"{P}/team/design/")
     for f in sorted(glob.glob(f"{ROOT}/**/*", recursive=True)):
-        if not os.path.isfile(f) or f.endswith((".png", ".jpg")): continue
+        if not os.path.isfile(f) or f.endswith((".png", ".jpg")) or f == f"{PLUG}/LICENSE": continue  # 许可证里要写作者名
         text = open(f, encoding="utf-8", errors="replace").read(); ours = not f.startswith(PLUG) or f.startswith(P)
         for i, line in enumerate(text.split("\n"), 1):
             if f.startswith(third): hit = OWN.search(line)
