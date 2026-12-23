@@ -28,7 +28,7 @@ Orca 面板：看每个 bot 在做什么、每张开发卡走到哪一步，自�
 ## 更新
 
 ```bash
-orca plugin update --all
+orca plugin update annual30k.team-board
 ```
 
 更新后打开面板，出现“工作流有新版”时点“更新”。

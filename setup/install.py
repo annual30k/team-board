@@ -95,6 +95,14 @@ def main():
     tree(f"{P}/team/design", f"{TEAM}/design")
     for s in os.listdir(f"{P}/skills"):
         if not os.path.exists(f"{H}/.agents/skills/{s}"): shutil.copytree(f"{P}/skills/{s}", f"{H}/.agents/skills/{s}")
+    # 流程分工：这台电脑上没改过的才换成新的，自己改过或恢复过默认的留着
+    f, last = f"{TEAM}/flow.json", f"{TEAM}/state/workflow-flow.json"
+    get = lambda p: read(p) if os.path.exists(p) else None
+    new = fill(read(f"{P}/team/flow.json")) if os.path.exists(f"{P}/team/flow.json") else None
+    if get(f) == get(last):
+        for p in (f, last):
+            if new is not None: put(p, new)
+            elif os.path.exists(p): os.remove(p)
     # bot 设定
     for b in want:
         d = dirs[have[b["name"]]]; put(f"{d}/SOUL.md", fill(read(f"{P}/bots/{b['name']}/SOUL.md")))

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """把工作流和这个面板打成一个 zip，拿到别的电脑装。只带流程、分工和面板，不带项目、记忆、任务记录和账号。
-python3 pack.py [--out 文件夹] [--drop]    最后一行输出 JSON：{ok, file, mb} 或 {ok: false, error, found: [{file, line, text}]}
+python3 pack.py [--out 文件夹] [--drop]    最后一行输出 JSON：{ok, file, mb, lost: [没带走的分工]} 或 {ok: false, error, found: [{file, line, text}]}
 只读 ~/.orca，不改它。--drop：把文字设定里写到项目的那几句去掉再打包。
 这台电脑自己的规则在 ~/.orca/team/export-rules.json：{"ban": [不许带走的词], "cut": [{"file", "find", "put"}]}"""
 import glob, hashlib, json, os, re, shutil, sqlite3, subprocess, sys, tempfile, time
@@ -69,6 +69,23 @@ def clean(name, t):
         t = "\n".join(lines)
     return t
 
+def flow(B):
+    """流程分工。没设过就不带，对方用默认。自己另建的 bot 对方没有，归它的那几条不带，返回说明。"""
+    try: o = json.loads(read(os.environ.get("WORKFLOW_FLOW") or f"{TEAM}/flow.json"))
+    except FileNotFoundError: return []
+    except ValueError: fail("流程分工的设置读不懂，在“流程分工”里重新保存一次再导出")
+    ids, lost = {b["id"]: n for n, b in B.items()}, []
+    def who(x, what):
+        n = ids.get(x.get("bot")) or (x.get("name") if not x.get("bot") and x.get("name") in B else None)
+        if not n: lost.append(f"{what}（{x.get('name')}）"); return None
+        return {"bot": "{{BOT:" + n + "}}", "name": n, "ask": clean("流程分工", x.get("ask") or "").strip()}
+    own = lambda t: DROP and (OWN.search(t) or LOCAL.search(t))
+    steps = {k: w for k, x in (o.get("steps") or {}).items() for w in [who(x, k)] if w}
+    files = [{"path": x["path"], **w} for x in o.get("files") or [] if not own(x["path"]) for w in [who(x, x["path"])] if w]
+    extra = [{"step": x["step"], "where": x["where"], **w} for x in o.get("extra") or [] if not own(x["step"]) for w in [who(x, x["step"])] if w and w["ask"]]
+    write("team/flow.json", json.dumps({"steps": steps, "files": files, "extra": extra}, ensure_ascii=False, indent=1) + "\n")
+    return lost
+
 def main():
     os.makedirs(P)
     B = bots(); ids = {b["id"]: n for n, b in B.items()}
@@ -91,6 +108,7 @@ def main():
     pools = {c["pool"] for c in m["candidates"].values()}
     m["cooldownHours"] = {k: v for k, v in m["cooldownHours"].items() if k in pools}
     write("team/models.json", mark(json.dumps(m, ensure_ascii=False, indent=1)) + "\n")
+    lost = flow(B)
     # 团队说明、知识库查询
     write("team/TEAM.md", sub(clean("TEAM.md", read(f"{TEAM}/TEAM.md")), r"^## 模型备选.*", "## 模型\n\n谁用什么模型、备用顺序，看 `models.json`，或在“团队进度”面板里改。\n"))
     k = sub(read(f"{TEAM}/souls/kb-知识库.md"), r"知识库：`(/|~)[^`]*`", "知识库：`{{VAULT}}`")
@@ -129,11 +147,11 @@ def main():
         for i, line in enumerate(text.split("\n"), 1):
             if f.startswith(third): hit = OWN.search(line)
             else: hit = OWN.search(line) or ours and (LOCAL.search(line.replace("127.0.0.1", "")) or UUID.search(line))
-            if hit: found.append({"file": os.path.relpath(f, P).replace("bots/", "").replace("/SOUL.md", " 的设定"), "line": i, "text": line.strip()[:160]})
-    if found: fail("里面还有项目内容，没有导出", found=found[:40], droppable=all(x["file"].endswith(" 的设定") or x["file"] == "team/TEAM.md" for x in found))
+            if hit: found.append({"file": os.path.relpath(f, P).replace("bots/", "").replace("/SOUL.md", " 的设定").replace("team/flow.json", "流程分工"), "line": i, "text": line.strip()[:160]})
+    if found: fail("里面还有项目内容，没有导出", found=found[:40], droppable=all(x["file"].endswith(" 的设定") or x["file"] in ("team/TEAM.md", "流程分工") for x in found))
     os.makedirs(OUT, exist_ok=True)
     z = shutil.make_archive(os.path.join(OUT, f"{NAME}-{time.strftime('%Y%m%d-%H%M')}"), "zip", TMP, NAME)
-    print(json.dumps({"ok": True, "file": z, "mb": round(os.path.getsize(z) / 1e6, 1)}, ensure_ascii=False))
+    print(json.dumps({"ok": True, "file": z, "mb": round(os.path.getsize(z) / 1e6, 1), "lost": lost}, ensure_ascii=False))
 
 try: main()
 finally: shutil.rmtree(TMP, ignore_errors=True)

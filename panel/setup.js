@@ -38,19 +38,20 @@ function setupView(b) {
 
 /** 首页的更新提示。 */
 const updateNote = (b) => { const j = b.setup.job; return b.setup.mode === 'update' || (j?.state === 'running') ? h('div', 'try', h('div', '', h('b', '', j?.state === 'running' ? '正在更新工作流' : '工作流有新版'), h('p', 'soft', j?.state === 'failed' ? `上次没成功：${j.error}` : `${b.setup.kit} 导出的`)),
-  h('div', 'row', btn('main', '更新', () => sheet({ title: '更新工作流？', action: '更新', body: h('p', 'soft', '流程和 8 个 bot 的设定换成新版，在这台电脑上改过的设定会先备份。项目、记忆、任务和你选的备用模型都不动。'), run: runSetup }), 'update', { disabled: j?.state === 'running' }))) : null }
+  h('div', 'row', btn('main', '更新', () => sheet({ title: '更新工作流？', action: '更新', body: h('p', 'soft', '流程和 8 个 bot 的设定换成新版，在这台电脑上改过的设定会先备份。项目、记忆、任务、你选的备用模型和改过的流程分工都不动。'), run: runSetup }), 'update', { disabled: j?.state === 'running' }))) : null }
 
+const exported = (r) => toast(`已放到“下载”文件夹，${r.mb} MB${r.lost?.length ? `。这几条分工没带上，对方没有这些 bot：${r.lost.join('、')}` : ''}`)
 async function doExport(b) {
   if (b) { b.disabled = true; b.textContent = '正在导出' }
   try {
     const r = await ask('setup.export')
-    if (r.ok) { toast(`已放到“下载”文件夹，${r.mb} MB`); return }
+    if (r.ok) { exported(r); return }
     const lines = h('ul', 'found', r.found.map((x) => h('li', '', h('small', '', `${x.file}，第 ${x.line} 行`), x.text)))
-    const go = r.droppable ? { action: '去掉再导出', run: async () => { const again = await ask('setup.export', { drop: true }); if (!again.ok) throw new Error('去掉后还有别的项目内容，没有导出'); toast(`已放到“下载”文件夹，${again.mb} MB`) } } : { action: '知道了', run: async () => {} }
+    const go = r.droppable ? { action: '去掉再导出', run: async () => { const again = await ask('setup.export', { drop: true }); if (!again.ok) throw new Error('去掉后还有别的项目内容，没有导出'); exported(again) } } : { action: '知道了', run: async () => {} }
     setTimeout(() => sheet({ title: '里面还有项目内容，先没导出', body: [h('p', 'soft', r.droppable ? '下面几行写到了项目。只在导出的那份里去掉那几句，这台电脑上的不变。' : '有几处在脚本或资料里，不能直接去掉，要先改好再导出。'), lines], ...go }))
   } catch (e) { toast(e.message, true) } finally { if (b) { b.disabled = false; b.textContent = '导出' } }
 }
-const exportBox = () => h('div', 'try move', h('div', '', h('b', '', '搬到另一台电脑'), h('p', 'soft', '导出流程、分工和这个面板。不带项目、记忆和账号。')), h('div', 'row', btn('main', '导出', (e) => doExport(e.currentTarget), 'export')))
+const exportBox = () => h('div', 'try move', h('div', '', h('b', '', '搬到另一台电脑'), h('p', 'soft', '导出流程、流程分工和这个面板。不带项目、记忆和账号。')), h('div', 'row', btn('main', '导出', (e) => doExport(e.currentTarget), 'export')))
 
 const WHY = { mine: '找到的这份就是这台电脑导出的，不用导入。要拿到另一台电脑上导入。', old: '找到的这份比现在用的旧。请在旧电脑重新导出一份。', same: '找到的这份和现在用的一样，不用导入。' }
 async function doImport(b) {
@@ -64,7 +65,7 @@ async function doImport(b) {
     sheet({
       title: fresh ? '导入这份工作流？' : '导入并更新工作流？', action: fresh ? '导入' : '导入并更新',
       body: [h('p', 'strong', x.file), h('p', 'soft', `${x.version} 导出。只导入你自己导出的文件，里面的脚本会在这台电脑上运行。`),
-        h('p', 'soft', fresh ? '导入后，照页面上的步骤装好。' : '流程和 8 个 bot 的设定换成这份，在这台电脑上改过的设定会先备份。项目、记忆、任务和你选的备用模型都不动。'),
+        h('p', 'soft', fresh ? '导入后，照页面上的步骤装好。' : '流程和 8 个 bot 的设定换成这份，在这台电脑上改过的设定会先备份。项目、记忆、任务、你选的备用模型和改过的流程分工都不动。'),
         x.panel && h('p', 'soft', '面板也有新版。导入只更新工作流，面板要另外重新装一次。')],
       run: async () => { await ask('setup.import', { file: x.file }); if (fresh) { toast('已导入'); await refresh() } else await runSetup() }
     })
