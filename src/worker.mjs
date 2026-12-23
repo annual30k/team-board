@@ -1,7 +1,8 @@
-import { act, setNotify } from './actions.mjs'
-import { readBoard, readDetail, readRaw, readShot, roster } from './board.mjs'
+import { act, setNotify, undo } from './actions.mjs'
+import { readBoard, readDetail, readFast, readRaw, readShot, roster } from './board.mjs'
 import { changed, patch } from './files.mjs'
 import { folders, readFlow, saveFlow } from './flow.mjs'
+import { readMemo, saveMemo } from './memo.mjs'
 import { choices, pickModel, readBots, readFace, saveBackups, switchBot } from './models.mjs'
 import { arrange, saveOrder } from './order.mjs'
 import * as preview from './preview.mjs'
@@ -24,6 +25,10 @@ export default function activate(orcaApi) {
   let reading = null // 几个面板同时开着，也只读一次
   // 顺序最后才套上：刚拖完就读，不会拿到旧顺序
   on('board.get', async () => { const b = await (reading ??= readBoard().finally(() => (reading = null))); return { ...b, bots: await arrange(b.bots), setup: await setupState() } })
+  // 刚打开时先给卡片，几毫秒就有；bot 状态和额度要问 Orca，随后由 board.get 补上
+  on('board.fast', async () => { const b = await readFast(); return { ...b, bots: await arrange(b.bots), setup: await setupState() } })
+  on('memo.get', () => readMemo())
+  on('memo.save', (input) => saveMemo(input))
   on('setup.status', setupStatus)
   on('setup.bots', setupBots)
   on('setup.run', setupRun)
@@ -35,6 +40,7 @@ export default function activate(orcaApi) {
   on('card.patch', async ({ id, file }) => patch(await card(id), String(file)))
   on('card.shot', ({ id, name }) => readShot(id, name))
   on('card.act', act)
+  on('card.undo', undo)
   on('stats.get', async () => readStats(TEAM, await readRaw()))
   on('notify.set', setNotify)
   on('bot.face', ({ name }) => readFace(String(name)))

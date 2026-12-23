@@ -16,18 +16,21 @@ function keepOrder(bots, asked) {
   return ui.order ? sortBots(bots, ui.order.ids) : bots
 }
 
-function dragWall(wall, bots) {
+/** 头像墙一直是同一个节点，处理时现取，不记旧的。 */
+function dragWall(node, bots) {
   const ids = bots.map((b) => b.id)
   const move = (list, from, to) => { const x = [...list]; x.splice(to, 0, ...x.splice(from, 1)); return x }
-  wall.ondragstart = (e) => e.preventDefault()
+  node.ondragstart = (e) => e.preventDefault()
   // 键盘：Alt 加左右方向键。
-  wall.onkeydown = (e) => {
+  node.onkeydown = (e) => {
+    const wall = e.currentTarget
     const step = e.altKey && { ArrowLeft: -1, ArrowRight: 1 }[e.key], from = [...wall.children].indexOf(e.target.closest('button'))
     if (!step || from < 0) return
     e.preventDefault()
     if (ids[from + step]) saveOrder(move(ids, from, from + step))
   }
-  wall.onpointerdown = (e) => {
+  node.onpointerdown = (e) => {
+    const wall = e.currentTarget
     const it = e.target.closest('button'), kids = [...wall.children], from = kids.indexOf(it)
     if (from < 0 || e.button || !e.isPrimary) return
     const slots = kids.map((k) => [k.offsetLeft, k.offsetTop]), stop = new AbortController(), on = (t, n, f) => t.addEventListener(n, f, { signal: stop.signal })

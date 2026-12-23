@@ -14,7 +14,7 @@ function setupDone(job) {
 
 function setupView(b) {
   const s = ui.setup, job = b.setup.job, going = job?.state === 'running'
-  if (b.setup.mode === 'empty') return [h('h1', '', '这台电脑还没有工作流'), h('p', 'soft', '在旧电脑上打开“团队进度”，进“流程分工”，点最下面的“导出”。把导出的压缩包放到这台电脑的“下载”文件夹，不用解压，再点“导入”。'), h('div', 'row first', btn('main', '导入', (e) => doImport(e.currentTarget), 'import'))]
+  if (b.setup.mode === 'empty') return [h('h1', '', '这台电脑还没有工作流'), h('p', 'soft', '在旧电脑上打开“团队进度”，进“流程分工”，点最下面的“导出”。把导出的压缩包放到这台电脑的“下载”文件夹，不用解压，再点“导入”。'), h('div', 'row first', btn('main', ui.busy === 'import' ? '正在找' : '导入', doImport, 'import', { disabled: ui.busy === 'import' }))]
   if (!s) return [h('h1', '', '把团队装到这台电脑'), h('p', 'soft', '正在检查这台电脑')]
   if (!s.tools) return [h('h1', '', '把团队装到这台电脑'), h('p', 'note t-red', s.error)]
   const lack = s.tools.filter((t) => !t.ok), miss = s.bots.filter((x) => !x.ok), alex = miss.some((x) => x.name === 'Alex管家')
@@ -41,21 +41,23 @@ const updateNote = (b) => { const j = b.setup.job; return b.setup.mode === 'upda
   h('div', 'row', btn('main', '更新', () => sheet({ title: '更新工作流？', action: '更新', body: h('p', 'soft', '流程和 8 个 bot 的设定换成新版，在这台电脑上改过的设定会先备份。项目、记忆、任务、你选的备用模型和改过的流程分工都不动。'), run: runSetup }), 'update', { disabled: j?.state === 'running' }))) : null }
 
 const exported = (r) => toast(`已放到“下载”文件夹，${r.mb} MB${r.lost?.length ? `。这几条分工没带上，对方没有这些 bot：${r.lost.join('、')}` : ''}`)
-async function doExport(b) {
-  if (b) { b.disabled = true; b.textContent = '正在导出' }
+/** 按钮写“正在……”靠记下来的状态，中途有新数据也不会变回去。 */
+const working = (key) => { ui.busy = key; draw(true) }
+async function doExport() {
+  working('export')
   try {
     const r = await ask('setup.export')
     if (r.ok) { exported(r); return }
     const lines = h('ul', 'found', r.found.map((x) => h('li', '', h('small', '', `${x.file}，第 ${x.line} 行`), x.text)))
     const go = r.droppable ? { action: '去掉再导出', run: async () => { const again = await ask('setup.export', { drop: true }); if (!again.ok) throw new Error('去掉后还有别的项目内容，没有导出'); exported(again) } } : { action: '知道了', run: async () => {} }
     setTimeout(() => sheet({ title: '里面还有项目内容，先没导出', body: [h('p', 'soft', r.droppable ? '下面几行写到了项目。只在导出的那份里去掉那几句，这台电脑上的不变。' : '有几处在脚本或资料里，不能直接去掉，要先改好再导出。'), lines], ...go }))
-  } catch (e) { toast(e.message, true) } finally { if (b) { b.disabled = false; b.textContent = '导出' } }
+  } catch (e) { toast(e.message, true) } finally { working(null) }
 }
-const exportBox = () => h('div', 'try move', h('div', '', h('b', '', '搬到另一台电脑'), h('p', 'soft', '导出流程、流程分工和这个面板。不带项目、记忆和账号。')), h('div', 'row', btn('main', '导出', (e) => doExport(e.currentTarget), 'export')))
+const exportBox = () => h('div', 'try move', h('div', '', h('b', '', '搬到另一台电脑'), h('p', 'soft', '导出流程、流程分工和这个面板。不带项目、记忆和账号。')), h('div', 'row', btn('main', ui.busy === 'export' ? '正在导出' : '导出', doExport, 'export', { disabled: ui.busy === 'export' })))
 
 const WHY = { mine: '找到的这份就是这台电脑导出的，不用导入。要拿到另一台电脑上导入。', old: '找到的这份比现在用的旧。请在旧电脑重新导出一份。', same: '找到的这份和现在用的一样，不用导入。' }
-async function doImport(b) {
-  if (b) { b.disabled = true; b.textContent = '正在找' }
+async function doImport() {
+  working('import')
   try {
     const { best: x, broken } = await ask('setup.find')
     const again = { action: '再找一次', run: async () => { setTimeout(doImport) } }
@@ -69,6 +71,6 @@ async function doImport(b) {
         x.panel && h('p', 'soft', '面板也有新版。导入只更新工作流，面板要另外重新装一次。')],
       run: async () => { await ask('setup.import', { file: x.file }); if (fresh) { toast('已导入'); await refresh() } else await runSetup() }
     })
-  } catch (e) { toast(e.message, true) } finally { if (b) { b.disabled = false; b.textContent = '导入' } }
+  } catch (e) { toast(e.message, true) } finally { working(null) }
 }
-const importBox = () => h('div', 'try', h('div', '', h('b', '', '从另一台电脑导入'), h('p', 'soft', '先把导出的压缩包放到“下载”文件夹，不用解压。')), h('div', 'row', btn('main', '导入', (e) => doImport(e.currentTarget), 'import')))
+const importBox = () => h('div', 'try', h('div', '', h('b', '', '从另一台电脑导入'), h('p', 'soft', '先把导出的压缩包放到“下载”文件夹，不用解压。')), h('div', 'row', btn('main', ui.busy === 'import' ? '正在找' : '导入', doImport, 'import', { disabled: ui.busy === 'import' })))

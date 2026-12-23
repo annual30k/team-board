@@ -17,8 +17,10 @@ const ago = (ms) => {
   const m = Math.floor((Date.now() - ms) / 6e4)
   return m < 1 ? '不到 1 分钟' : m < 60 ? `${m} 分钟` : m < 1440 ? `${Math.floor(m / 60)} 小时` : `${Math.floor(m / 1440)} 天`
 }
-const timer = (since, before, after) => { const s = h('span'); Object.assign(s.dataset, { since, before, after }); return s }
-const tick = () => document.querySelectorAll('[data-since]').forEach((n) => { const t = n.dataset.before === '，' && Date.now() - n.dataset.since < 6e4 ? '，刚开始' : n.dataset.before + ago(+n.dataset.since) + n.dataset.after; if (n.textContent !== t) n.textContent = t })
+const sinceText = ({ since, before, after }) => (before === '，' && Date.now() - since < 6e4 ? '，刚开始' : before + ago(+since) + after)
+const timer = (since, before, after) => { const s = h('span', '', sinceText({ since, before, after })); Object.assign(s.dataset, { since, before, after }); return s }
+const secs = (until) => `${Math.max(0, Math.ceil((until - Date.now()) / 1000))} 秒后丢弃`
+const tick = () => document.querySelectorAll('[data-since], [data-until]').forEach((n) => { const t = n.dataset.until ? secs(+n.dataset.until) : sinceText(n.dataset); if (n.textContent !== t) n.textContent = t })
 const clock = (ms) => new Date(ms).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false })
 const wan = (n) => (n >= 1e4 ? `${Math.round(n / 1e4)} 万` : String(n))
 const spent = (s) => (s < 60 ? `${s} 秒` : `${Math.round(s / 60)} 分钟`)
@@ -59,13 +61,13 @@ function toast(text, bad) {
 }
 
 /** 确认弹层。field 有值时带输入框；run 失败时留在弹层里，输入的内容不丢。 */
-function sheet({ title, body, field, required, action, danger, yours, keep, run }) {
+function sheet({ title, body, field, draft, required, action, danger, yours, keep, run }) {
   const d = $('sheet'), t = h('h2', '', title); t.id = 'sheet-title'
   const input = field ? h('textarea') : null, err = h('p', 'err'); err.hidden = true
-  if (input) { input.rows = 4; input.placeholder = field; input.setAttribute('aria-label', field) }
+  if (input) { input.rows = 4; input.value = draft ?? ''; input.placeholder = field; input.setAttribute('aria-label', field) }
   const go = btn(`main ${danger ? 'danger' : ''} ${yours ? 'yours' : ''}`, action, async () => {
     const note = input?.value.trim() ?? ''
-    if (required && !note) { err.textContent = '先写一句要改什么。'; err.hidden = false; input.focus(); return }
+    if ((typeof required === 'function' ? required() : required) && !note) { err.textContent = '先写一句要改什么。'; err.hidden = false; input.focus(); return }
     go.disabled = true; go.textContent = '正在提交'
     try { await run(note); d.close() } catch (e) { err.textContent = e.message; err.hidden = false; go.disabled = false; go.textContent = action }
   })

@@ -1,7 +1,7 @@
 // 用量和质量统计，只算专案会话（卡片记录里有的）。
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { modelName } from './board.mjs'
+import { modelName, reasonOf } from './board.mjs'
 
 const POOL = { opencode: 'DeepSeek', 'gemini-helium': 'Gemini', 'claude-sonnet': 'Claude' }
 const sum = (u) => (u.in ?? 0) + (u.cached ?? 0) + (u.out ?? 0)
@@ -35,13 +35,16 @@ export function stats(raw, exhausted, models, now = Date.now()) {
       if (who && /^没通过：代码审查打回/.test(t)) m(who).rejects++
     }
   }
+  // 最近 30 天取消的卡，按原因归类。
+  const drops = {}
+  for (const s of raw) if (s.status === '已取消' && now - (s.updated ?? 0) * 1000 < 30 * 864e5) { const w = reasonOf(s)?.split('，')[0] ?? '没写原因'; drops[w] = (drops[w] ?? 0) + 1 }
   const pools = Object.entries(POOL).map(([pool, name]) => {
     const e = exhausted[pool], until = (e?.until ?? 0) * 1000
     return { pool, name, off: until > now, until, reason: /network/.test(e?.reason ?? '') ? '网络连不上' : '额度用完' }
   })
   const pick = (chain) => (models.chains?.[chain] ?? []).map((l) => ({ l, p: models.candidates?.[l]?.pool })).find(({ p }) => (exhausted[p]?.until ?? 0) * 1000 <= now)
   const nice = (x) => (x ? modelName(x.l) : null)
-  return { days, tokens, cards, fixed, models: Object.values(by).sort((a, b) => b.tokens - a.tokens), pools, next: [['小改动和一般改动', nice(pick('code-low'))], ['难的改动', nice(pick('code-high'))]] }
+  return { drops: Object.entries(drops).map(([why, n]) => ({ why, n })).sort((a, b) => b.n - a.n), days, tokens, cards, fixed, models: Object.values(by).sort((a, b) => b.tokens - a.tokens), pools, next: [['小改动和一般改动', nice(pick('code-low'))], ['难的改动', nice(pick('code-high'))]] }
 }
 
 export async function readStats(team, raw) {

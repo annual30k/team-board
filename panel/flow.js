@@ -17,7 +17,7 @@ async function putFlow(change, said) {
 /** 选人：点头像。 */
 function picker(chosen) {
   const box = h('div', 'pick'), it = { box, bot: ui.flow.bots.find((b) => b.id === chosen) ?? null }
-  const paint = () => box.replaceChildren(...ui.flow.bots.map((b) => btn(b === it.bot ? 'sel' : '', [badge(ui.board.bots.find((x) => x.name === b.name) ?? b, 'face'), h('span', '', b.name)], () => { it.bot = b; paint(); box.querySelector('.sel')?.focus() }, null, { 'aria-pressed': String(b === it.bot) })))
+  const paint = () => patch(box, ui.flow.bots.map((b) => btn(b === it.bot ? 'sel' : '', [badge(ui.board.bots.find((x) => x.name === b.name) ?? b, 'face'), h('span', '', b.name)], () => { it.bot = b; paint() }, b.id, { 'aria-pressed': String(b === it.bot) })))
   paint(); return it
 }
 const label = (text, node) => h('label', 'field', h('span', '', text), node)
@@ -44,7 +44,7 @@ function editExtra(i) {
   let where = now.where
   const say = h('p', 'soft'), seg = h('div', 'seg')
   const paint = () => {
-    seg.replaceChildren(...['专案', '聊天'].map((w) => btn(w === where ? 'sel' : '', w === '专案' ? '在专案里' : '在他的聊天里', () => { where = w; paint() }, null, { 'aria-pressed': String(w === where) })))
+    patch(seg, ['专案', '聊天'].map((w) => btn(w === where ? 'sel' : '', w === '专案' ? '在专案里' : '在他的聊天里', () => { where = w; paint() }, w, { 'aria-pressed': String(w === where) })))
     say.textContent = where === '专案' ? '只看代码，省额度，做得快。不能打开页面操作。' : '用他自己的模型和技能，能打开页面操作，花的额度多一些。'
   }
   paint()

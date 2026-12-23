@@ -81,6 +81,12 @@ export function people(s, p) {
   })
 }
 
+/** 取消的原因。没写的、面板自动填的，都算没写。 */
+export function reasonOf(s) {
+  const t = [...(s.history ?? [])].reverse().find((h) => h[1].startsWith('取消：'))?.[1].slice(3).trim()
+  return !t || /^(未写原因|主人在进度面板(取消|丢弃))$/.test(t) ? null : cut(t, 80)
+}
+
 const alive = (pid) => { try { process.kill(pid, 0); return true } catch (e) { return e.code === 'EPERM' } }
 
 export function cardView(s, md, now = Date.now()) {
@@ -88,11 +94,12 @@ export function cardView(s, md, now = Date.now()) {
   const stopped = RUNNING.includes(s.status) && !!s.pid && !alive(s.pid)
   const problem = s.status === '卡住' ? cut(([...(s.history ?? [])].reverse().find((h) => h[1].startsWith('卡住：'))?.[1] ?? s.last_problem ?? '').replace(/^卡住：/, ''), 160) : ''
   const last = s.history?.at(-1)?.[1]
+  const why = s.status === '已取消' ? reasonOf(s) : null
   const p = progress(s, ui)
   return {
     id: s.id, title: s.title, status: s.status, need: s.need ?? null, after: s.after ?? null,
     project: String(s.project ?? '').split('/').pop(), since: (s.since ?? 0) * 1000, updated: (s.updated ?? s.since ?? 0) * 1000,
-    live: RUNNING.includes(s.status) && !stopped, stopped, fixes: s.fixes ?? 0, problem,
+    live: RUNNING.includes(s.status) && !stopped, stopped, fixes: s.fixes ?? 0, problem, why, talk: !!s.live,
     tokens: (s.usage ?? []).reduce((n, u) => n + (u.in ?? 0) + (u.cached ?? 0) + (u.out ?? 0), 0),
     ...p, people: people(s, p),
     last: plain(last), history: (s.history ?? []).map(([t, x]) => ({ t: t.slice(6, 11), day: t.slice(0, 5), x: plain(x) }))
@@ -135,6 +142,17 @@ export function botViews(agents, asked, cards, bots = BOTS, duty = {}) {
   })
 }
 
+const sortOpen = (cards) => cards.filter((c) => !CLOSED.includes(c.status)).sort((a, b) => ORDER.indexOf(a.status) - ORDER.indexOf(b.status) || a.since - b.since)
+const sortRecent = (cards) => cards.filter((c) => CLOSED.includes(c.status) && Date.now() - c.updated < 7 * 864e5).sort((a, b) => b.updated - a.updated).slice(0, 8)
+const goneOf = (flow) => ({ custom: flow.custom, gone: [...Object.values(flow.steps), ...flow.files, ...flow.extra].filter((x) => x.gone).map((x) => x.name) })
+
+/** 只读本地文件的那部分，不问 Orca、不跑 git。partial 表示 bot 状态和额度还没读到。 */
+export async function readFast(team = TEAM) {
+  const [cards, all] = await Promise.all([readCards(team), readBots().then(roster)])
+  const open = sortOpen(cards), flow = await readFlow(all, team)
+  return { at: Date.now(), partial: true, error: null, notify: notifyOn(), jobs: jobView(), bots: botViews([], {}, open, all, duties(flow)), flow: goneOf(flow), models: { bots: {}, chains: [], pools: {}, options: [] }, cards: open, recent: sortRecent(cards) }
+}
+
 export async function readBoard(team = TEAM) {
   const raw = await readRaw(team)
   const [cards, all, models] = await Promise.all([readCards(team, raw), readBots().then(roster), readModels().catch(() => ({ bots: {}, chains: [], pools: {} }))])
@@ -148,7 +166,7 @@ export async function readBoard(team = TEAM) {
       asked[n] = topic([...chats].sort((a, b) => b.lastActivityAt - a.lastActivityAt)[0]?.lastAsked)
     })).catch(() => {})
   })().catch((e) => { error = `读不到 bot 状态：${e.message}` })
-  const open = cards.filter((c) => !CLOSED.includes(c.status)).sort((a, b) => ORDER.indexOf(a.status) - ORDER.indexOf(b.status) || a.since - b.since)
+  const open = sortOpen(cards)
   // 正在跑的卡，列表上直接显示最新一个动作。
   const now = Promise.all(open.filter((c) => c.live).map(async (c) => {
     const a = (await cached(`act:${c.id}`, 2500, () => actions(raw.find((s) => s.id === c.id), true)))[0]
@@ -157,8 +175,7 @@ export async function readBoard(team = TEAM) {
   await Promise.all([bots, addFiles(open, raw), now, sweep(raw)])
   for (const c of open) c.preview = await current(c.id)
   const flow = await readFlow(all, team)
-  const recent = cards.filter((c) => CLOSED.includes(c.status) && Date.now() - c.updated < 7 * 864e5).sort((a, b) => b.updated - a.updated).slice(0, 8)
-  return { at: Date.now(), error, notify: notifyOn(), jobs: jobView(), bots: botViews(agents, asked, open, all, duties(flow)), flow: { custom: flow.custom, gone: [...Object.values(flow.steps), ...flow.files, ...flow.extra].filter((x) => x.gone).map((x) => x.name) }, models: await withLive(models, agents).catch(() => models), cards: open, recent }
+  return { at: Date.now(), error, notify: notifyOn(), jobs: jobView(), bots: botViews(agents, asked, open, all, duties(flow)), flow: goneOf(flow), models: await withLive(models, agents).catch(() => models), cards: open, recent: sortRecent(cards) }
 }
 
 const tidy = (t) => String(t ?? '').replace(/\[([^\]]+)\]\([^)]*\)/g, '$1').replace(/VERDICT:.*$/m, '').replace(/[*`]/g, '').trim()
