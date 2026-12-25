@@ -1,6 +1,7 @@
 // 把卡片状态和 bot 状态整理成面板要的数据。只读，不改任何文件，不调用模型。
 import { existsSync } from 'node:fs'
 import { readFile, readdir } from 'node:fs/promises'
+import { homedir } from 'node:os'
 import { basename, join } from 'node:path'
 import { jobView, notifyOn } from './actions.mjs'
 import { addFiles } from './files.mjs'
@@ -8,7 +9,7 @@ import { crew, duties, readFlow } from './flow.mjs'
 import { actions } from './live.mjs'
 import { readBots, readModels, withLive } from './models.mjs'
 import { choose, config, current, sweep } from './preview.mjs'
-import { ID, TEAM, cached, cut, orca, run, whole } from './sh.mjs'
+import { ID, TEAM, cached, cut, orca, picture, whole } from './sh.mjs'
 
 export const BOTS = [
   { id: null, name: 'Alex管家', role: '接需求、找你批准', img: 'alex' },
@@ -98,7 +99,7 @@ export function cardView(s, md, now = Date.now()) {
   const p = progress(s, ui)
   return {
     id: s.id, title: s.title, status: s.status, need: s.need ?? null, after: s.after ?? null,
-    project: String(s.project ?? '').split('/').pop(), since: (s.since ?? 0) * 1000, updated: (s.updated ?? s.since ?? 0) * 1000,
+    project: String(s.project ?? '').split(/[\\/]/).pop(), since: (s.since ?? 0) * 1000, updated: (s.updated ?? s.since ?? 0) * 1000,
     live: RUNNING.includes(s.status) && !stopped, stopped, fixes: s.fixes ?? 0, problem, why, talk: !!s.live,
     tokens: (s.usage ?? []).reduce((n, u) => n + (u.in ?? 0) + (u.cached ?? 0) + (u.out ?? 0), 0),
     ...p, people: people(s, p),
@@ -113,7 +114,8 @@ export function whenOf(t, ref) {
   const at = (y) => new Date(y, m - 1, +d, +h, +i, +(s ?? 0)).getTime(), y = new Date(ref).getFullYear()
   return at(y) > ref + 864e5 ? at(y - 1) : at(y)
 }
-const mdOf = (team, id) => readFile(join(team, 'tasks', `${id}.md`), 'utf8').catch(() => '')
+const textOf = (f) => readFile(f, 'utf8').then((t) => t.replaceAll('\r\n', '\n')).catch(() => '')
+const mdOf = (team, id) => textOf(join(team, 'tasks', `${id}.md`))
 
 /** 所有卡的原始状态。正在写入的半个文件跳过，下次刷新再读。 */
 export async function readRaw(team = TEAM) {
@@ -134,7 +136,7 @@ export function topic(asked) {
 }
 
 /** 面板认识的 8 个在前，后来新建的 bot 自动排在后面。 */
-export const roster = (found) => [...BOTS.map((b) => ({ ...b, id: found.find((x) => x.name === b.name)?.id ?? b.id })), ...found.filter((b) => !BOTS.some((x) => x.id === b.id || x.name === b.name)).map((b) => ({ id: b.id, name: b.name, role: '新加的 bot', img: null, face: true }))]
+export const roster = (found) => [...BOTS.map((b) => ({ ...b, id: found.find((x) => x.name === b.name)?.id ?? b.id })), ...found.filter((b) => !BOTS.some((x) => x.id === b.id || x.name === b.name)).map((b) => ({ id: b.id, name: b.name, role: b.duty ?? '还没加入团队', img: null, face: true, extra: true, joined: !!b.duty }))]
 
 export function botViews(agents, asked, cards, bots = BOTS, duty = {}) {
   return bots.map((b) => {
@@ -145,8 +147,20 @@ export function botViews(agents, asked, cards, bots = BOTS, duty = {}) {
     const approve = b.name === 'Alex管家' ? cards.filter((c) => c.status === '待批准').length : 0
     const state = waits ? 'waiting' : busy.length || inFlow ? 'working' : card || approve ? 'queued' : 'idle'
     const doing = inFlow && !waits ? `${card.title}${own.length > 1 ? `，共 ${own.length} 张` : ''}` : busy.length ? asked[b.name] || cut(busy[0].lastAssistantMessage, 46) || '正在处理' : card ? card.title : approve ? `${approve} 张卡做完了` : ''
-    return { id: b.id, name: b.name, role: b.role, duty: duty[b.name] ?? [], img: b.img, face: !!b.face, state, where: state !== 'working' ? null : inFlow ? '专案' : '聊天', doing, card: card?.id ?? null, percent: card?.percent ?? null, approve, last: mine[0]?.updatedAt ?? null, said: cut(String(mine[0]?.lastAssistantMessage ?? '').replace(/\[([^\]]+)\]\([^)]*\)/g, '$1').replace(/[*`#]/g, ''), 180) }
+    return { id: b.id, name: b.name, role: b.role, duty: duty[b.name] ?? [], img: b.img, face: !!b.face, extra: !!b.extra, joined: !!b.joined, state, where: state !== 'working' ? null : inFlow ? '专案' : '聊天', doing, card: card?.id ?? null, percent: card?.percent ?? null, approve, last: mine[0]?.updatedAt ?? null, said: cut(String(mine[0]?.lastAssistantMessage ?? '').replace(/\[([^\]]+)\]\([^)]*\)/g, '$1').replace(/[*`#]/g, ''), 180) }
   })
+}
+
+/** 没有开发卡、但正在跑的：bot 自己的聊天，还有做过卡的专案里别的会话。已经算在某张卡上的不重复列。 */
+export function workNow(agents, chats, raw, bots = BOTS) {
+  const open = raw.filter((s) => !CLOSED.includes(s.status)), projects = new Set(raw.map((s) => String(s.project ?? '').split(/[\\/]/).pop()).filter(Boolean))
+  const onCard = (a) => open.some((s) => (s.live && s.from_chat === a.orcaSessionId) || String(chats[a.orcaSessionId]?.lastAsked ?? a.title ?? '').includes(s.id))
+  return agents.filter((a) => a.state && a.state !== 'done' && a.state !== 'idle').flatMap((a) => {
+    const b = bots.find((x) => x.name === a.workspace)
+    if ((!b && !projects.has(a.repo)) || onCard(a)) return []
+    const said = cut(String(a.lastAssistantMessage ?? '').replace(/\[([^\]]+)\]\([^)]*\)/g, '$1').replace(/[*`#]/g, ''), 90)
+    return [{ id: a.orcaSessionId ?? a.paneKey, who: b?.name ?? null, agent: a.agent, project: b ? null : a.repo, title: (b ? topic(chats[a.orcaSessionId]?.lastAsked) : cut(a.title, 60)) || '正在处理', said, waiting: /block|wait|permission|input/i.test(a.state), at: a.updatedAt ?? null }]
+  }).sort((x, y) => y.waiting - x.waiting || (y.at ?? 0) - (x.at ?? 0))
 }
 
 const sortOpen = (cards) => cards.filter((c) => !CLOSED.includes(c.status)).sort((a, b) => ORDER.indexOf(a.status) - ORDER.indexOf(b.status) || a.since - b.since)
@@ -157,19 +171,20 @@ const goneOf = (flow) => ({ custom: flow.custom, gone: [...Object.values(flow.st
 export async function readFast(team = TEAM) {
   const [cards, all] = await Promise.all([readCards(team), readBots().then(roster)])
   const open = sortOpen(cards), flow = await readFlow(all, team)
-  return { at: Date.now(), partial: true, error: null, notify: notifyOn(), jobs: jobView(), bots: botViews([], {}, open, all, duties(flow)), flow: goneOf(flow), models: { bots: {}, chains: [], pools: {}, options: [] }, cards: open, recent: sortRecent(cards) }
+  return { at: Date.now(), partial: true, error: null, notify: notifyOn(), jobs: jobView(), working: [], bots: botViews([], {}, open, all, duties(flow)), flow: goneOf(flow), models: { bots: {}, chains: [], pools: {}, options: [] }, cards: open, recent: sortRecent(cards) }
 }
 
 export async function readBoard(team = TEAM) {
   const raw = await readRaw(team)
   const [cards, all, models] = await Promise.all([readCards(team, raw), readBots().then(roster), readModels().catch(() => ({ bots: {}, chains: [], pools: {} }))])
   let agents = [], error = null
-  const asked = {}
+  const asked = {}, talks = {}
   const bots = (async () => {
     agents = (await orca('agent', 'list')).agents
     const names = [...new Set(agents.filter((a) => a.state !== 'done' && a.state !== 'idle').map((a) => a.workspace))].filter((n) => all.some((b) => b.name === n))
     await Promise.all(names.map(async (n) => {
       const { chats } = await cached(`chats:${n}`, 15000, () => orca('bot', 'chats', '--bot', n))
+      for (const c of chats) talks[c.id] = c
       asked[n] = topic([...chats].sort((a, b) => b.lastActivityAt - a.lastActivityAt)[0]?.lastAsked)
     })).catch(() => {})
   })().catch((e) => { error = `读不到 bot 状态：${e.message}` })
@@ -182,7 +197,7 @@ export async function readBoard(team = TEAM) {
   await Promise.all([bots, addFiles(open, raw), now, sweep(raw)])
   for (const c of open) c.preview = await current(c.id)
   const flow = await readFlow(all, team)
-  return { at: Date.now(), error, notify: notifyOn(), jobs: jobView(), bots: botViews(agents, asked, open, all, duties(flow)), flow: goneOf(flow), models: await withLive(models, agents).catch(() => models), cards: open, recent: sortRecent(cards) }
+  return { at: Date.now(), error, notify: notifyOn(), jobs: jobView(), working: workNow(agents, talks, raw, all), bots: botViews(agents, asked, open, all, duties(flow)), flow: goneOf(flow), models: await withLive(models, agents).catch(() => models), cards: open, recent: sortRecent(cards) }
 }
 
 const tidy = (t) => String(t ?? '').replace(/\[([^\]]+)\]\([^)]*\)/g, '$1').replace(/VERDICT:.*$/m, '').replace(/[*`]/g, '').trim()
@@ -196,11 +211,11 @@ export async function readDetail(id, team = TEAM) {
   const others = await readCards(team, raw)
   const open = others.filter((x) => !CLOSED.includes(x.status) && x.id !== id)
   await addFiles([c, ...open], raw)
-  const design = await readFile(join(team, 'tasks', `${id}-design.md`), 'utf8').catch(() => '')
+  const design = await textOf(join(team, 'tasks', `${id}-design.md`))
   const shots = (await readdir(join(team, 'tasks', `${id}-design-shots`)).catch(() => [])).filter((f) => /\.(png|jpe?g|webp)$/i.test(f)).sort().slice(0, 8)
   const cfg = await config(s), can = choose(cfg, c.files, md)
   return {
-    ...c, base: s.base, branch: s.branch, worktree: (existsSync(s.worktree ?? '') ? s.worktree : '').replace(process.env.HOME ?? '\0', '~'), actions: await actions(s, c.live),
+    ...c, base: s.base, branch: s.branch, worktree: (existsSync(s.worktree ?? '') ? s.worktree : '').replace(homedir(), '~'), actions: await actions(s, c.live),
     ask: whole(md.replace(/^---[\s\S]*?\n---\n/, ''), 20000) || whole(await readFile(s.ask ?? '', 'utf8').catch(() => ''), 20000),
     checks: (s.checks ?? []).map((x) => ({ title: x.title, cmd: x.cmd, ok: x.ok, tail: x.ok ? cut(x.tail.split('\n').filter(Boolean).at(-1), 100) : x.tail })),
     review: s.review ? { by: modelName(s.review.model), pass: s.review.verdict === 'PASS', text: tidy(s.review.text) } : null,
@@ -215,9 +230,8 @@ export async function readDetail(id, team = TEAM) {
 export async function readShot(id, name, team = TEAM) {
   if (!ID.test(id ?? '') || basename(name ?? '') !== name || !/^[^.].*\.(png|jpe?g|webp)$/i.test(name)) throw Object.assign(new Error('图片名不对'), { code: 'invalid_params' })
   return cached(`shot:${id}:${name}`, 6e5, async () => {
-    const out = join(process.env.TMPDIR ?? '/tmp', `team-board-${id}-${name.replace(/[^\w-]/g, '_')}.jpg`)
-    const r = await run('/usr/bin/sips', ['-s', 'format', 'jpeg', '-s', 'formatOptions', '70', '-Z', '1000', join(team, 'tasks', `${id}-design-shots`, name), '--out', out])
-    if (!r.ok || !existsSync(out)) throw new Error('图片读不出来')
-    return { src: `data:image/jpeg;base64,${(await readFile(out)).toString('base64')}` }
+    const src = await picture(join(team, 'tasks', `${id}-design-shots`, name), `team-board-${id}-${name.replace(/[^\w-]/g, '_')}`, 1000, true)
+    if (!src) throw new Error('图片读不出来')
+    return { src }
   })
 }

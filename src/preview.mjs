@@ -4,7 +4,7 @@ import { existsSync, openSync } from 'node:fs'
 import { mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import net from 'node:net'
 import { basename, join } from 'node:path'
-import { ID, TEAM, run, userEnv } from './sh.mjs'
+import { ID, TEAM, WIN, commandOf, killTree, openUrl, userEnv } from './sh.mjs'
 
 const DIR = join(TEAM, 'state/preview')
 const file = (id) => join(DIR, `${id}.json`)
@@ -50,7 +50,7 @@ export async function start(s, files, md) {
     await mkdir(DIR, { recursive: true })
     const port = await free(), log = openSync(join(DIR, `${s.id}.log`), 'w')
     const [bin, ...args] = t.cmd.map((x) => x.replace('{port}', port))
-    const p = spawn(bin, args, { cwd, env: await userEnv(), detached: true, stdio: ['ignore', log, log] })
+    const p = spawn(bin, args, { cwd, env: await userEnv(), stdio: ['ignore', log, log], ...(WIN ? { shell: true, windowsHide: true } : { detached: true }) })
     let failed = null
     p.on('error', (e) => { failed = e.message }); p.on('exit', (c) => { failed ??= `启动后退出了（${c}）` })
     p.unref()
@@ -62,18 +62,16 @@ export async function start(s, files, md) {
       }
       await new Promise((r) => setTimeout(r, 250))
     }
-    if (!failed) kill(p.pid)
+    if (!failed) await killTree(p.pid)
     throw bad(`页面没启动起来：${failed ?? '25 秒内没有响应'}`)
   } finally { starting.delete(s.id) }
 }
 
 // 只停自己启动的那一组进程；进程号可能被系统复用，先核对端口参数。
-function kill(pid) { try { process.kill(-pid, 'SIGTERM') } catch { /* 已经停了 */ } }
 export async function stop(id) {
   const v = await current(id)
   if (v) {
-    const r = await run('/bin/ps', ['-o', 'command=', '-p', String(v.pid)])
-    if (r.out.includes(String(v.port))) kill(v.pid)
+    if ((await commandOf(v.pid)).includes(String(v.port))) await killTree(v.pid)
     await rm(file(id), { force: true })
   }
   return { stopped: true }
@@ -87,7 +85,7 @@ export async function sweep(raw) {
 }
 export async function show(url) {
   if (!/^http:\/\/localhost:\d+\//.test(url)) throw bad('只能打开本机预览', 'invalid_params')
-  const r = await run('/usr/bin/open', [url])
+  const r = await openUrl(url)
   if (!r.ok) throw bad(`打不开：${r.err}`)
   return { ok: true }
 }

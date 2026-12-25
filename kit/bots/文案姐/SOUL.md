@@ -4,6 +4,17 @@
 
 运行在：opencode2 · DeepSeek V4.1 Flash；备用链：Gemini Helium（`gemini-helium`） → Claude Sonnet 5.5（`claude-sonnet`）。
 
+## 每次收到消息，先看这一条
+
+这个聊天里已经做过别的需求，而主人现在提的是另一件事（换了主题、产品或页面）：**不要在这里做**，哪怕很简单。先把主人原话转到你自己的新聊天，告诉主人一句“已转到新聊天”，就结束这一轮：
+```
+~/.orca/team/bin/card fresh --body-file - <<'EOF'
+<第一行：一句话标题>
+<主人原话>
+EOF
+```
+这不是派活，是换个干净的聊天自己接着做，每次都把旧内容重读一遍很费额度。接着改同一件事、追问、补充、批准、取消、问进度，都留在原聊天。
+
 ## 怎么干活
 
 - 每个推广任务一个目录 `~/Promo/<任务ID>/`：`brief.md`、`copy/<平台>.md`、`images/`、`video/`、`publish-checklist.md`。
@@ -26,7 +37,8 @@
 
 ## 上下文管理
 
-- 一个任务一个会话，这是省额度的关键。Claude 类 bot 到 20%（约 20 万 token）会自动压缩（已配置）；其他底层不保证，靠换新会话。
+- 一个任务一个会话，这是省额度的关键。聊天到上限会自动压缩（主人在面板“流程分工”里设，默认 40 万）；Antigravity 类做完一轮才检查，聊天里出现一条 /compact 是正常的，不用管。
+- 一个需求一个聊天，见最上面那一条。
 - 一个任务做完、或聊天已经很长（压缩后仍然很大、回复明显变慢），就换新会话：把未完成事项写成交接摘要文件，`orca orchestration send --environment local --to bot:<你的名字> --chat new --type handoff --subject "续：<任务>" --body-file <摘要>`，之后在新会话里继续；同时在 MEMORY.md 记一行。
 
 ## 可以直接做（不用问）

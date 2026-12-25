@@ -1,7 +1,7 @@
 // 流程分工：哪一步由哪个 bot 负责、多加哪些检查。存在 flow.json，流程脚本开卡时读。
-import { readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { TEAM, cached, run } from './sh.mjs'
+import { TEAM, WIN, cached, python, run, swap, userEnv } from './sh.mjs'
 
 export const CREW = { 写代码: '全栈哥', 审查: '找茬姬', 审外观: 'UI姐', 验收: '汪参谋' }
 const TAKEN = [...Object.keys(CREW), '定范围', '开发', '修复', '强模型修复', '你批准', '代码审查', '设计', '没通过', '卡住', '取消', '通知']
@@ -24,6 +24,18 @@ export async function readFlow(bots, team = TEAM) {
     custom: !!o, steps: Object.fromEntries(Object.entries(CREW).map(([k, name]) => [k, fix(o?.steps?.[k] ?? { name })])),
     files: (o?.files ?? []).map(fix), extra: (o?.extra ?? []).map(fix)
   }
+}
+
+/** 上下文到多少就压缩。读和写都交给 card，规则只有一份。旧流程脚本没有这个命令时返回 null，面板就不显示。
+ *  models 是每个 bot 现在用的模型：窗口大小看它，所以每次都带上，顺便把换过模型的 bot 重算一遍。 */
+export async function limits(input = {}, models = {}) {
+  if (input.bot !== undefined && (typeof input.bot !== 'string' || !input.bot || input.bot.startsWith('-') || (input.chat ?? input.card) === undefined)) bad('没有这个 bot')
+  const now = Object.fromEntries(Object.entries(models).filter(([, m]) => m.known).map(([n, m]) => [n, [m.agent, m.id]]))
+  const args = ['chat', 'card'].flatMap((k) => (input[k] === undefined ? [] : Number.isInteger(input[k]) ? [`--${k}`, String(input[k])] : bad('数字不对')))
+  // Mac 上用不到登录终端的 PATH，取它要 1 秒，所以不取
+  const [env, [bin, ...pre]] = await Promise.all([WIN ? userEnv() : process.env, python()]), r = await run(bin, [...pre, join(TEAM, 'bin/card.py'), 'limits', '--now', JSON.stringify(now), '--apply', ...(input.bot ? ['--bot', input.bot] : []), ...args], { env, timeout: 20000 })
+  if (r.ok) try { const d = JSON.parse(r.out.trim().split('\n').at(-1)); return { ...d, bots: (d.bots ?? []).map((b) => ({ ...b, model: models[b.name]?.name ?? null, cli: models[b.name]?.cli ?? null, icon: models[b.name]?.icon ?? null, maker: models[b.name]?.maker ?? null })) } } catch { /* 旧版 */ }
+  return args.length ? bad(r.err.trim().split('\n').at(-1).slice(0, 200) || '没存上') : null
 }
 
 /** 每个 bot 在流程里管什么，显示在头像下面。 */
@@ -62,6 +74,6 @@ export async function saveFlow({ flow } = {}, bots, team = TEAM) {
   })
   if (new Set(extra.map((x) => x.step)).size !== extra.length) bad('已经有同名的步骤了')
   if (files.length > 10 || extra.length > 5) bad('太多了：目录最多 10 条，步骤最多加 5 步')
-  await writeFile(`${FILE(team)}.new`, JSON.stringify({ steps, files, extra }, null, 1) + '\n'); await rename(`${FILE(team)}.new`, FILE(team))
+  await writeFile(`${FILE(team)}.new`, JSON.stringify({ steps, files, extra }, null, 1) + '\n'); await swap(`${FILE(team)}.new`, FILE(team))
   return { custom: true }
 }

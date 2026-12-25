@@ -3,28 +3,28 @@
   "name": "Alex管家",
   "agent": "claude",
   "model": "claude-sonnet-5-6",
-  "effort": "high",
+  "effort": "medium",
   "purpose": "主人的总入口：分诊、查知识库、审批收口、早报。只做查找、转交和整理，不做深度设计。"
  },
  {
   "name": "汪参谋",
   "agent": "claude",
-  "model": "claude-sonnet-5-5",
-  "effort": "medium",
+  "model": "claude-opus-5-6",
+  "effort": "high",
   "purpose": "开发规划者：把需求想清楚，拆成便宜模型照做就能做对的任务卡，在专案里自动开发和审查，最后验收。"
  },
  {
   "name": "全栈哥",
-  "agent": "opencode2",
-  "model": "opencode-go/deepseek-v4.1-flash",
-  "effort": "max",
+  "agent": "antigravity",
+  "model": "gemini-helium",
+  "effort": "medium",
   "purpose": "程序员：陪主人在聊天里边看边改，排查问题、解释代码、做试验。改代码都走开发卡，发布和部署归运维叔。"
  },
  {
   "name": "找茬姬",
-  "agent": "antigravity",
-  "model": "gemini-helium",
-  "effort": "medium",
+  "agent": "opencode2",
+  "model": "opencode-go/deepseek-v4.1-flash",
+  "effort": "high",
   "purpose": "审查 + 验收：一次读完改动，既审代码也跑验收命令，给出“通过/打回”。"
  },
  {

@@ -3,7 +3,10 @@ const PART = { 写代码: '写代码、自己测试', 审查: '审查代码', �
 const WHEN = { 审外观: '页面有变化时才做', 验收: '大需求才做' }
 
 async function openFlow() {
-  try { ui.flow = await ask('flow.get'); ui.scroll = scrollY; draw(true); scrollTo(0, 0); document.querySelector('#flow .back')?.focus({ preventScroll: true }) } catch (e) { toast(e.message, true) }
+  const wait = ui.flow = { loading: true }
+  ui.scroll = scrollY; draw(true); scrollTo(0, 0); document.querySelector('#flow .back')?.focus({ preventScroll: true })
+  // 没读完就点了返回，读到了也不再打开
+  try { const f = await ask('flow.get'); if (ui.flow === wait) { ui.flow = f; draw(true) } } catch (e) { if (ui.flow === wait) closeFlow(); toast(e.message, true) }
 }
 function closeFlow() { ui.flow = null; draw(true); scrollTo(0, ui.scroll); $('toflow').focus({ preventScroll: true }) }
 /** 每次改动立刻保存整份分工，存好再重新读。 */
@@ -28,7 +31,7 @@ const remove = (text, change, said) => btn('text t-red', text, async () => { try
 
 function editStep(step) {
   const now = ui.flow.steps[step], who = picker(now.gone ? null : now.bot), note = area(now.ask, '比如：接口都要写注释。可以不填')
-  sheet({ title: `${PART[step]}，谁来做？`, action: '保存', keep: true, body: [who.box, label('要他特别注意的', note), ['写代码', '审查'].includes(step) && h('p', 'soft', '在专案里做，模型按难度自动选，不用他聊天里的那个模型。')],
+  sheet({ title: `${PART[step]}，谁来做？`, action: '保存', keep: true, body: [who.box, label('要他特别注意的', note), ['写代码', '审查'].includes(step) && h('p', 'soft', '在专案里做，用的是他的默认模型和备用，要换就回首页点他的头像。')],
     run: () => putFlow((f) => { f.steps[step] = { ...chosen(who), ask: note.value } }, '已保存，新开的卡按这个来') })
 }
 function editFolder(i) {
@@ -55,7 +58,39 @@ function editExtra(i) {
 const resetFlow = () => sheet({ title: '恢复默认分工？', action: '恢复默认', body: h('p', 'soft', '写代码归全栈哥，审查归找茬姬，审外观归 UI姐，验收归汪参谋。你加的步骤和按目录分的人会去掉。'),
   run: async () => { await ask('flow.save', { flow: null }); ui.flow = await ask('flow.get'); toast('已恢复默认'); draw(true) } })
 
+/* 上下文压缩：每次调用都会把前文重读一遍，前文越长越费。 */
+const SIZES = [10, 20, 30, 40, 50, 60, 80, 100]
+async function setCap(input, text) {
+  try { const r = await ask('limits.save', input); ui.flow.limits = r; toast(r.failed.length ? `已保存，但有 ${r.failed.length} 个设置文件读不懂，没改` : text, r.failed.length > 0) } catch (e) { toast(e.message, true) }
+  draw(true)
+}
+/** 一个下拉框，选了就存。all 是统一的值，有它才有“统一”这一项。 */
+function capPick(label, now, all, top, save) {
+  const sizes = SIZES.filter((n) => n * 1e4 <= top)
+  if (now && !sizes.includes(now / 1e4)) sizes.push(now / 1e4)
+  const sel = h('select', now ? 'own' : '', [...(all ? [0] : []), ...sizes.sort((x, y) => x - y)].map((n) => { const o = h('option', '', n ? `${n} 万` : `统一 ${Math.min(all, top) / 1e4} 万`); o.value = n; o.selected = n === (now ?? 0) / 1e4; return o }))
+  sel.dataset.saved = ''; sel.setAttribute('aria-label', label)
+  sel.onchange = (e) => save(Number(e.currentTarget.value) * 1e4)
+  return sel
+}
+/** 一行一个 bot，两列：自己的聊天，和做开发卡时。在专案里没有活的 bot 不用设开发卡。 */
+function capRow(b, l, inCards) {
+  const top = b.max ?? b.window, later = `${b.name}新开的聊天按这个来`
+  return h('li', '', logo(b.icon, b.maker), h('div', '', h('b', '', b.name), h('span', 'soft', b.model ?? '默认型号')),
+    top ? capPick(`${b.name}的聊天`, b.own && Math.min(b.own, top), l.chat, top, (n) => setCap({ bot: b.name, chat: n }, b.cli === 'Antigravity' ? `${b.name}做完下一轮就按这个来` : later)) : h('span', 'soft', '改不了'),
+    inCards ? capPick(`${b.name}做开发卡`, b.card, l.card, 1e6, (n) => setCap({ bot: b.name, card: n }, `${b.name}下一次做开发卡按这个来`)) : h('span', 'soft', '不做卡'))
+}
+function capBox(f) {
+  const l = f.limits, inCards = new Set([f.steps.写代码, f.steps.审查, ...f.files, ...f.extra.filter((x) => x.where === '专案')].map((x) => x.name))
+  return h('div', 'try', h('b', '', '聊多长就自动压缩'), h('p', 'soft', '每次都要把前文重读一遍，越长越费。到这个数就压成摘要接着做，设得太小会丢细节。'),
+    h('ul', 'caps', h('li', 'caps-head', h('span'), h('span'), h('span', 'soft', '聊天'), h('span', 'soft', '开发卡')),
+      h('li', 'caps-all', h('div', '', h('b', '', '统一'), h('span', 'soft', '没单独设的都用它')), capPick('所有 bot 的聊天', l.chat, 0, 1e6, (n) => setCap({ chat: n }, '已保存，新开的聊天按这个来')), capPick('所有开发卡', l.card, 0, 1e6, (n) => setCap({ card: n }, '已保存，下一次做开发卡按这个来'))),
+      l.bots.map((b) => capRow(b, l, inCards.has(b.name)))),
+    l.bots.some((b) => b.cli === 'Antigravity') && h('p', 'soft', 'Gemini 的聊天是做完一轮再压缩，聊天里会看到一条 /compact。它自己到约 50 万也会压缩，所以最多选 50 万。'))
+}
+
 function flowView(f) {
+  if (f.loading) return [h('div', 'bar-top', btn('back', '返回', closeFlow, 'back')), h('h1', '', '流程分工'), h('p', 'soft', '正在读取'), waitRows(6)]
   const face = (x) => badge(x.gone ? { who: null } : ui.board.bots.find((b) => b.name === x.name) ?? x, 'mid')
   const row = (x, title, where, sub, fn, key) => h('li', x.gone ? 'gone' : '', btn('', [face(x), h('div', '', h('b', '', title), h('span', x.gone ? 't-red' : 'soft', x.gone ? `${x.name}已经不在了，点这里重新选人` : sub ? `${x.name}，${sub}` : x.name), x.ask && h('span', 'soft want', x.ask)), h('span', `at-${where === '专案' ? 'project' : 'chat'}`, where === '专案' ? '在专案里' : '在自己聊天里')], fn, key))
   const step = (k) => row(f.steps[k], PART[k], WHEN[k] ? '聊天' : '专案', WHEN[k], () => editStep(k), `step${k}`)
@@ -71,6 +106,6 @@ function flowView(f) {
       step('验收'), h('li', 'you', h('div', 'fixed', badge({ who: '你' }, 'mid'), h('div', '', h('b', '', '批准合并'), h('span', 'soft', '你，固定是最后一步'))))),
     h('p', 'soft pad', '“在专案里”：给这张卡单独开一份专案代码，用一次性会话做，聊天里看不到记录。“在自己聊天里”：派到这个 bot 的聊天，由他打开那份专案代码来检查。'),
     h('p', 'soft', '拆大需求、卡住时先看一眼，一直是汪参谋。发布上线一直是运维叔。'),
-    exportBox(), importBox()
+    f.limits && capBox(f), exportBox(), importBox()
   ]
 }

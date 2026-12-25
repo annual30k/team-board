@@ -6,7 +6,7 @@
 
 | 名字 | 跑在（主模型） | 备用链（末端均以 DeepSeek 1214 兜底） | 负责 |
 |---|---|---|---|
-| Alex管家 | Orca · Claude Sonnet 5.5（Low/Medium） | Gemini Helium (Medium) → DeepSeek V4.1 Flash 1214 | 总入口：分诊、知识库查询、审批收口、早报 |
+| Alex管家 | Orca · Claude Sonnet 5.6（Medium） | Gemini Helium (Medium) → DeepSeek V4.1 Flash 1214 | 总入口：分诊、知识库查询、审批收口、早报 |
 | 汪参谋 | Orca · Claude Sonnet 5.5（Medium） | Gemini Helium (Medium) → DeepSeek V4.1 Flash 1214 | 开发规划：需求、任务卡、验收 |
 | 全栈哥 | Orca · OpenCode 2 · DeepSeek V4.1 Flash 1214 | Gemini Helium (Medium) → Claude Sonnet 5.5 → DeepSeek V4.1 Flash 1214 | 陪主人边看边改、排查问题；专案里写代码这一步也算它的 |
 | 运维叔 | Orca · OpenCode 2 · DeepSeek V4.1 Flash 1214 | Claude Sonnet 5.5 → Gemini Helium (Medium) → DeepSeek V4.1 Flash 1214 | 版本发布 + 服务器运维：发版、部署、回滚、健康检查（主人让发就是批准；其他生产操作先经 Alex管家 问主人） |
@@ -24,6 +24,7 @@
 - 合并只到本地，不推送。合并后会问主人要不要发布；主人说发，把卡号和发布到哪里交给运维叔，由它推送和部署。
 - 大需求：Alex管家 → 汪参谋拆卡 → 逐张同上 → 汪参谋一次性验收 → 主人批准 → 合并 → 运维叔发布 → 文案姐
 - 主人看进度和批准，也可以用 Orca 右侧的“团队进度”面板；在面板里点的批准、打回等同主人本人决定，以 `card board` 的状态为准
+- 专案里写代码、审查用哪个模型和思考强度，都跟着负责人（默认全栈哥、找茬姬）在“团队进度”面板里的设置：先用默认模型，用完了依次换备用，不分难度（2026-12-26 主人定）。Gemini（Antigravity）写代码时跳过所有权限检查，和 bot 聊天一样（2026-12-26 主人定）；定范围和审查不开。
 - 自动修复：验收失败或审查打回，回原会话修 2 次 → 换更强模型 1 次 → 汪参谋看 1 次 → 主人。额度用完或断网自动换模型；超时重开 1 次。
 - 进度只看一张总表：`~/.orca/team/bin/card board`。每张卡的结果在 `tasks/<卡ID>-report.md`。用法：`~/.orca/team/bin/card --help`。改过脚本后跑 `bin/test_card.py`。
 - 专案规则：优先用仓库里的 AGENTS.md / CLAUDE.md；没有就用 `~/.orca/team/projects/<项目名>/AGENTS.md`。
@@ -40,12 +41,13 @@
 - 对方需要细节自己按路径读。
 - 查知识库：`~/.orca/team/bin/modelrouter run 知识库 --spec <问题文件> --out <答案文件>`（每次一个全新的国产模型会话；只查知识库，要读代码会先说明）
 - 交给别的岗位：`~/.orca/team/bin/modelrouter run <名字> --spec <任务卡> [--level low|mid|high]`（额度用尽自动换备选模型；默认给对方开新会话，接着旧会话说用 `--chat home` 或 `--chat <id>`；派给 bot 时 `--worktree` 会写进消息）
-- 开发卡 low / mid 先用 DeepSeek（全栈哥），用尽才换 Gemini → Claude；high 仍先用 Gemini。
+- 开发卡用哪个模型看面板里全栈哥和找茬姬的设置，要换就在面板里换；审查尽量不用写代码的那个模型。修 2 次还没过，换名单里另一个更强的（Claude 优先）。
+- 开发卡里 DeepSeek 的上下文到上限（默认 40 万）自动压缩，默认不打开截图；任务要看图就在卡里写明。
 - 审查先看 diff、只跑相关测试；全量测试合并前跑一次。
 
 ## 上下文
 
-2026-12-21 主人定（取代原来的 30%/50%）：**一个任务一个会话**，Alex管家 和 汪参谋 是一个需求一个会话，收口就换。Claude 类 bot 到 20%（约 20 万 token）自动压缩（CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=20）；Antigravity 不能设置，靠换会话。
+2026-12-21 主人定（取代原来的 30%/50%）：**一个任务一个会话**，Alex管家 和 汪参谋 是一个需求一个会话，收口就换。2026-12-25 主人改为：Claude 和 OpenCode 类 bot 的聊天、开发卡都默认到 40 万 token 自动压缩（各 bot 文件夹的 `opencode.json`）；压缩上限主人可在面板“流程分工”里改（`card limits`，存 `limits.json`），每个 bot 能单独设（`--bot 名字`），不超过它那个模型的窗口，开发卡也能按 bot 单独设（`--bot 名字 --card 数字`）。Antigravity 类 bot 靠文件夹里的 `.agents/hooks.json`：做完一轮、超过上限就自动往这个聊天发 `/compact`，看到这条不用管；当场改时新需求自动转到新聊天，其他新需求由 bot 用 `card fresh` 转。
 
 ## 红线（所有成员）
 

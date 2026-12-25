@@ -4,7 +4,8 @@ import { readFile, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { TEAM, cached, forget, orca, run, userEnv } from './sh.mjs'
+import { syncTeam } from './join.mjs'
+import { NO_PYTHON, TEAM, cached, forget, orca, py, reveal } from './sh.mjs'
 
 const HERE = process.env.TEAM_BOARD_SETUP ?? fileURLToPath(new URL('../setup', import.meta.url)), OWN = join(HERE, '../kit'), GOT = join(TEAM, 'kit')
 const text = (f) => readFile(f, 'utf8').then((t) => t.trim()).catch(() => null)
@@ -23,9 +24,10 @@ export async function setupState() {
 }
 
 async function script(name, args, timeout) {
-  const r = await run('python3', [join(HERE, name), ...args], { env: await userEnv(), timeout })
+  const r = await py([join(HERE, name), ...args], { timeout }).catch((e) => ({ out: '', err: e.message }))
+  if (r.err === NO_PYTHON) return { ok: false, error: NO_PYTHON }
   try { return JSON.parse(r.out.trim().split('\n').at(-1)) } catch {
-    return { ok: false, error: /xcode-select|xcrun|ENOENT/.test(r.err) ? '这台电脑还没有 Python。在终端运行 xcode-select --install，装好再来。' : r.err.trim().split('\n').at(-1).slice(0, 300) || '脚本没有反应' }
+    return { ok: false, error: /xcode-select|xcrun|ENOENT/.test(r.err) ? NO_PYTHON : r.err.trim().split('\n').at(-1).slice(0, 300) || '脚本没有反应' }
   }
 }
 const need = async (r) => { const v = await r; if (!v.ok) throw new Error(v.error); return v }
@@ -50,14 +52,18 @@ export async function setupRun() {
   if (job?.state === 'running') return { started: true }
   job = { state: 'running', at: Date.now(), first: (await setupState()).mode === 'new' }
   const mine = job
-  script('install.py', ['--kit', (await kitNow()).dir], 180000).then((r) => { Object.assign(mine, { state: r.ok ? 'done' : 'failed', at: Date.now(), error: r.error ?? null, todo: r.todo ?? [] }); forget('setup'); forget('bots') })
+  script('install.py', ['--kit', (await kitNow()).dir], 180000).then(async (r) => {
+    // 装的时候 TEAM.md 和 Alex管家 的设定换成了新的，这台电脑上后来加入的人要写回去
+    const lost = r.ok ? await syncTeam().catch(() => ['TEAM.md']) : []
+    Object.assign(mine, { state: r.ok ? 'done' : 'failed', at: Date.now(), error: r.error ?? null, miss: r.miss ?? [], todo: [...(r.todo ?? []), ...(lost.length ? ['后来加入的同事没写进团队说明，点开它的头像重新保存一次分工'] : [])] }); forget('setup'); forget('bots')
+  })
   return { started: true }
 }
 
-/** 导出到“下载”文件夹，并在访达里选中它。 */
+/** 导出到“下载”文件夹，并在访达或资源管理器里选中它。 */
 export async function setupExport({ drop } = {}) {
   const r = await script('pack.py', drop ? ['--drop'] : [], 28000)
-  if (r.ok) await run('/usr/bin/open', ['-R', r.file])
+  if (r.ok) await reveal(r.file)
   else if (!r.found) throw new Error(r.error)
   return r
 }

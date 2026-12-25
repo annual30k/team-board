@@ -1,7 +1,7 @@
 // 头像的排列顺序：主人在面板上拖出来的，按 bot 的 id 记，改名也不会乱。
-import { readFile, rename, writeFile } from 'node:fs/promises'
+import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { TEAM } from './sh.mjs'
+import { TEAM, swap } from './sh.mjs'
 
 const FILE = (team) => join(team, 'state/bot-order.json')
 
@@ -16,6 +16,6 @@ export async function arrange(bots, team = TEAM) {
 
 export async function saveOrder({ ids } = {}, team = TEAM) {
   if (!Array.isArray(ids) || !ids.length || ids.length > 200 || ids.some((x) => typeof x !== 'string' || !x) || new Set(ids).size !== ids.length) throw Object.assign(new Error('顺序不对，没有保存'), { code: 'invalid_params' })
-  await writeFile(`${FILE(team)}.new`, JSON.stringify(ids) + '\n'); await rename(`${FILE(team)}.new`, FILE(team))
+  await writeFile(`${FILE(team)}.new`, JSON.stringify(ids) + '\n'); await swap(`${FILE(team)}.new`, FILE(team))
   return { ids }
 }

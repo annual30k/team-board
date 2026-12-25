@@ -114,6 +114,12 @@
    "model": "gemini-helium-high",
    "pool": "gemini-helium",
    "note": "Gemini Helium (High)"
+  },
+  "claude-sonnet-5-6": {
+   "kind": "orca",
+   "agent": "claude",
+   "model": "claude-sonnet-5-6",
+   "pool": "claude-sonnet"
   }
  },
  "chains": {
@@ -145,18 +151,18 @@
   ],
   "code-low": [
    "oc-deepseek-v4.1-flash",
-   "gemini-helium",
-   "claude-sonnet"
+   "claude-sonnet",
+   "gemini-helium"
   ],
   "code-mid": [
    "oc-deepseek-v4.1-flash",
-   "gemini-helium",
-   "claude-sonnet"
+   "claude-sonnet",
+   "gemini-helium"
   ],
   "code-high": [
-   "gemini-helium",
    "claude-sonnet",
-   "oc-deepseek-v4.1-flash"
+   "oc-deepseek-v4.1-flash",
+   "gemini-helium"
   ],
   "ops": [
    "claude-sonnet",
@@ -209,13 +215,25 @@
   },
   "全栈哥": {
    "bot": "{{BOT:全栈哥}}",
-   "pool": "opencode",
-   "chain": "code"
+   "pool": "gemini-helium",
+   "chain": "code",
+   "backups": [
+    "oc-deepseek-v4.1-flash",
+    "claude-sonnet-5-6"
+   ],
+   "efforts": {
+    "oc-deepseek-v4.1-flash": "high",
+    "claude-sonnet-5-6": "medium"
+   }
   },
   "找茬姬": {
    "bot": "{{BOT:找茬姬}}",
-   "pool": "gemini-helium",
-   "chain": "review"
+   "pool": "opencode",
+   "chain": "review",
+   "backups": [
+    "claude-sonnet",
+    "gemini-helium"
+   ]
   },
   "文案姐": {
    "bot": "{{BOT:文案姐}}",

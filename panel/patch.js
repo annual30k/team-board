@@ -1,5 +1,5 @@
 /* 局部更新：拿新画的和页面上现有的比，只改不一样的地方。节点不拆，头像不闪、滚动不跳、输入的字和焦点都在。 */
-const HANDLERS = ['onclick', 'onkeydown', 'onpointerdown', 'ondragstart', 'onsubmit']
+const HANDLERS = ['onclick', 'onkeydown', 'onpointerdown', 'ondragstart', 'onsubmit', 'onchange']
 const keyOf = (n) => n.dataset?.id ?? n.dataset?.key ?? null
 const kindOf = (n) => (n.getAttribute?.('class') ?? '').trim().split(/\s+/)[0]
 /** 能不能接着用：同一种标签、同一个 key；列表项的样式名就是状态，不拿来比。 */
@@ -11,6 +11,7 @@ function morph(old, now) {
   for (const { name } of [...old.attributes]) if (!now.hasAttribute(name)) old.removeAttribute(name)
   for (const k of HANDLERS) if (old[k] !== now[k]) old[k] = now[k]
   patch(old, [...now.childNodes])
+  if (now.dataset.saved !== undefined && old.value !== now.value) old.value = now.value // 选了就存的下拉框：没存上要退回原来的
 }
 function patch(parent, next) {
   const rest = [...parent.childNodes]

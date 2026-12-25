@@ -4,7 +4,7 @@ import { existsSync } from 'node:fs'
 import { rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { stop } from './preview.mjs'
-import { ID, TEAM, cut, userEnv } from './sh.mjs'
+import { ID, TEAM, cut, python, userEnv } from './sh.mjs'
 
 const jobs = new Map()
 export const jobView = () => Object.fromEntries([...jobs].map(([id, { timer, ...j }]) => [id, j]).filter(([, j]) => ['running', 'waiting'].includes(j.state) || Date.now() - j.at < 6e5))
@@ -46,8 +46,8 @@ function go(job, action, id, args) {
   // 脱离面板单独跑：合并可能要重跑测试，关掉面板也要做完。
   const end = (state, text) => Object.assign(job, { state, text: cut(text, 400), at: Date.now() })
   // 丢弃会删掉文件夹，先停掉在里面跑的预览。
-  ;(action === 'discard' ? stop(id) : Promise.resolve()).then(userEnv).then((env) => {
-    const p = spawn('python3', [join(TEAM, 'bin/card.py'), ...args], { env, detached: true, stdio: ['ignore', 'pipe', 'pipe'] })
+  ;(action === 'discard' ? stop(id) : Promise.resolve()).then(() => Promise.all([userEnv(), python()])).then(([env, [bin, ...pre]]) => {
+    const p = spawn(bin, [...pre, join(TEAM, 'bin/card.py'), ...args], { env, detached: true, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] })
     let out = ''
     for (const s of [p.stdout, p.stderr]) s.on('data', (d) => { out = (out + d).slice(-4000) })
     p.on('error', (e) => end('failed', e.message))

@@ -3,9 +3,9 @@ import { existsSync } from 'node:fs'
 import { open, readdir, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, join } from 'node:path'
-import { cached, cut, run } from './sh.mjs'
+import { DATA, cached, cut, sql } from './sh.mjs'
 
-const ACCOUNTS = join(homedir(), 'Library/Application Support/orca/managed-data-accounts/opencode')
+const ACCOUNTS = join(DATA, 'managed-data-accounts/opencode')
 const dbs = () => cached('dbs', 6e5, async () => (await readdir(ACCOUNTS).catch(() => [])).map((d) => join(ACCOUNTS, d, 'data/opencode/opencode.db')).filter(existsSync))
 
 /** 一次工具调用整理成一句人话。 */
@@ -29,13 +29,10 @@ export function say(tool, i = {}) {
 }
 
 async function opencode(worktree) {
-  const dir = worktree.replaceAll("'", "''")
-  const sql = `select p.time_created, p.time_updated, json_extract(p.data,'$.tool'), json_extract(p.data,'$.name'), json_extract(p.data,'$.state.status'), substr(json_extract(p.data,'$.state.input'),1,2000)
-    from session_part p join session_v2 s on s.id=p.session_id where s.directory='${dir}' and p.type='tool' order by p.time_created desc limit 60`
-  const all = await Promise.all((await dbs()).map(async (db) => {
-    const r = await run('/usr/bin/sqlite3', ['-readonly', '-json', '-cmd', '.timeout 800', db, sql])
-    try { return JSON.parse(r.out || '[]') } catch { return [] }
-  }))
+  const dir = worktree.replaceAll('\\', '/').replaceAll("'", "''")
+  const q = `select p.time_created, p.time_updated, json_extract(p.data,'$.tool'), json_extract(p.data,'$.name'), json_extract(p.data,'$.state.status'), substr(json_extract(p.data,'$.state.input'),1,2000)
+    from session_part p join session_v2 s on s.id=p.session_id where replace(s.directory,char(92),'/')='${dir}' and p.type='tool' order by p.time_created desc limit 60`
+  const all = await Promise.all((await dbs()).map((db) => sql(db, q)))
   return all.flat().map((x) => {
     const [at, , t1, t2, status, input] = Object.values(x)
     let i = {}

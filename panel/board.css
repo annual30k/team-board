@@ -26,7 +26,7 @@ h2 { font-size: var(--f2); font-weight: 600; margin: 32px 0 12px; }
 header p { color: var(--soft); } header > div { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
 .live { flex: none; display: inline-flex; align-items: center; gap: 6px; font-size: var(--f1); line-height: 28px; color: var(--green); white-space: nowrap; }
 .live::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; animation: breathe 2.4s ease-in-out infinite; }
-.live.off { color: var(--red); } .live.off::before { animation: none; }
+.live.off { color: var(--red); } .live.off.soft { color: var(--soft); } .live.off::before { animation: none; }
 #error { margin-bottom: 16px; color: var(--red); }
 
 button { font: inherit; color: inherit; }
@@ -112,6 +112,7 @@ h3 { margin: 0; font-size: var(--f3); line-height: 22px; font-weight: 600; overf
 #tip { position: fixed; z-index: 4; width: max-content; max-width: min(300px, calc(100% - 16px)); padding: 8px 12px; border: 1px solid var(--track); border-radius: 8px; background: var(--card); color: var(--fg); font-size: var(--f1); line-height: 18px; overflow-wrap: anywhere; pointer-events: none; box-shadow: 0 4px 16px rgb(0 0 0 / .24); }
 #team .list dd .text { display: inline; font-weight: 400; text-decoration: underline; text-decoration-color: var(--track); color: var(--fg); }
 #team .list { margin-top: 12px; } .bot-row { padding: 12px 16px; overflow-wrap: anywhere; } .bot-row .text { flex: none; padding: 0; color: var(--soft); text-decoration: none; }
+.join { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); } .join .soft { flex: 1 1 160px; }
 dl { display: grid; grid-template-columns: 48px 1fr; gap: 4px 8px; margin-top: 8px; } dt { color: var(--soft); }
 
 /* 公司和 CLI 标志 */
@@ -135,7 +136,7 @@ dl { display: grid; grid-template-columns: 48px 1fr; gap: 4px 8px; margin-top: 8
 .nexts button { all: unset; box-sizing: border-box; display: flex; align-items: center; gap: 8px; width: 100%; padding: 8px; border-radius: 10px; background: color-mix(in srgb, var(--fg) 5%, transparent); cursor: pointer; transition: background-color .15s; } .nexts button:hover { background: var(--raise); } .nexts button:focus-visible { outline: 2px solid var(--fg); outline-offset: 2px; }
 .nexts .ring { width: 32px; height: 32px; } .nexts circle { stroke-width: 3.5; } .nexts .logo { width: 22px; height: 22px; }
 .nm { flex: 1; min-width: 0; font-size: var(--f1); line-height: 16px; } .nm > * { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .nm span { color: var(--soft); }
-.nexts .left-word { align-self: center; } @container (max-width: 159px) { .nexts .left-word { display: none; } }
+.nexts .left-word { align-self: center; text-align: right; } .left-word > span { display: block; } @container (max-width: 159px) { .nexts .left-word { display: none; } }
 .swap-quota { margin: 12px 0; }
 
 /* 换默认模型 */
@@ -143,6 +144,7 @@ dl { display: grid; grid-template-columns: 48px 1fr; gap: 4px 8px; margin-top: 8
 /* 编辑备用 */
 .edit { margin-top: 16px; } .edit li { display: flex; align-items: center; padding: 8px 0; border-top: 1px solid var(--line); } .edit li > div { flex: 1; min-width: 0; margin: 0 4px 0 8px; } .edit li .soft { display: block; font-size: var(--f1); line-height: 16px; }
 .edit select { all: unset; box-sizing: border-box; display: block; width: 100%; font-weight: 600; cursor: pointer; text-overflow: ellipsis; white-space: nowrap; overflow: hidden; padding-right: 12px; background: linear-gradient(45deg, transparent 50%, var(--soft) 50%) right 5px center / 5px 5px no-repeat, linear-gradient(-45deg, transparent 50%, var(--soft) 50%) right 0 center / 5px 5px no-repeat; } .edit select:focus-visible { outline: 2px solid var(--fg); outline-offset: 2px; border-radius: 4px; } .edit option { color: #171717; background: #fff; }
+.how { display: flex; align-items: center; gap: 4px 12px; flex-wrap: wrap; margin-top: 2px; } .edit .how select { width: auto; max-width: 100%; padding: 2px 14px 2px 0; font-size: var(--f1); line-height: 20px; font-weight: 400; color: var(--fg); }
 .edit li .small { flex: none; width: 28px; padding: 6px 0; font-size: var(--f3); background: none; } .edit li .small:hover:not(:disabled) { background: var(--raise); } .edit .small:disabled { opacity: .35; cursor: default; }
 .edit .none { padding: 12px 0; border-top: 1px solid var(--line); } .adds { display: flex; flex-wrap: wrap; gap: 8px; padding-top: 12px; border-top: 1px solid var(--line); } .adds .small { display: inline-flex; align-items: center; gap: 8px; } dialog > .text { margin-top: 8px; color: var(--soft); }
 .acct + .acct { margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--line); } .acct > .soft:last-child { margin-top: 4px; }
@@ -295,3 +297,24 @@ textarea { width: 100%; margin-top: 12px; padding: 12px; border: 1px solid var(-
 @media (max-width: 359px) { :is(.under .row, .dock) button { padding-left: 8px; padding-right: 8px; } .under .row button:not(.main):first-child { margin-left: -8px; } }
 
 @media (prefers-reduced-motion: reduce) { *, ::before, ::after { animation: none !important; transition: none !important; } .wait-text { opacity: 1; } }
+
+/* 自动压缩：每行一个 bot，两列下拉框 */
+.caps { flex: 1 1 100%; width: 100%; } .caps li { display: grid; grid-template-columns: 32px minmax(0, 1fr) 100px 100px; align-items: center; gap: 0 8px; min-height: 52px; } .caps li + li { border-top: 1px solid var(--line); }
+.caps .caps-head { min-height: 24px; } .caps .caps-head + li { border: 0; } .caps .caps-all > div { grid-column: 1 / 3; } .caps li > .soft { padding-left: 8px; font-size: var(--f1); }
+.caps div > * { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .caps div .soft { font-size: var(--f1); line-height: 16px; }
+.caps select { all: unset; box-sizing: border-box; width: 100%; padding: 6px 20px 6px 8px; border-radius: 8px; font-size: var(--f1); line-height: 20px; color: var(--soft); cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; background: linear-gradient(45deg, transparent 50%, currentColor 50%) right 12px center / 4px 4px no-repeat, linear-gradient(-45deg, transparent 50%, currentColor 50%) right 8px center / 4px 4px no-repeat, var(--raise); }
+.caps select:is(.own, :hover) { color: var(--fg); } .caps select.own { font-weight: 600; } .caps select:focus-visible { outline: 2px solid var(--fg); outline-offset: 1px; } .caps option { background: var(--card); color: var(--fg); }
+@media (max-width: 379px) { .caps li { grid-template-columns: minmax(0, 1fr) 90px 90px; } .caps select { padding: 6px 18px 6px 6px; background-position: right 10px center, right 6px center, 0 0; } .caps .logo, .caps-head > :first-child { display: none; } .caps .caps-all > div { grid-column: 1; } }
+
+/* 没有卡、但正在做的事 */
+.work { justify-content: flex-start; align-items: flex-start; padding: 12px 16px; } .work .lead { flex: 1; } .work.still { cursor: default; } .work.still:hover { background: none; } .work .runs { color: var(--green); } .work .wants { color: var(--fg); box-shadow: inset 0 -6px color-mix(in srgb, var(--yours) 45%, transparent); }
+.gone.work > * { white-space: normal; } .gone.work p { white-space: normal; } .gone.work .clamp { color: var(--soft); }
+
+/* 已结束的是回头看的，字比正在做的小一级 */
+.ended h3 { font-size: var(--f2); line-height: 20px; font-weight: 500; } .ended p { font-size: var(--f1); line-height: 18px; } .ended .badge { width: 32px; height: 32px; font-size: var(--f1); }
+
+/* 还没读到时的占位 */
+.wait i { display: block; border-radius: 6px; background: var(--raise); animation: wait 1.2s ease-in-out infinite alternate; } @keyframes wait { from { opacity: 1; } to { opacity: .4; } }
+.wall.wait { grid-template-columns: repeat(8, 1fr); padding: 4px 0 28px; } .wall.wait i { width: 32px; height: 32px; margin: 0 auto; border-radius: 50%; }
+.list.wait > div { display: flex; align-items: center; gap: 12px; padding: 12px 16px; } .list.wait > div > i { flex: none; width: 32px; height: 32px; border-radius: 50%; } .list.wait span { flex: 1; } .list.wait span i { height: 12px; width: 60%; } .list.wait span i + i { width: 35%; margin-top: 8px; }
+@media (prefers-reduced-motion: reduce) { .wait i { animation: none; } }

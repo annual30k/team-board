@@ -3,17 +3,15 @@
 python3 import.py --now 版本 --panel 面板版本                      找“下载”里最新、能用的一份
 python3 import.py --now 版本 --panel 面板版本 --file 名字 --to 文件夹   把那份里的工作流放到文件夹
 --now：这台电脑现在的工作流版本，没有就留空。"""
-import argparse, glob, hashlib, json, os, re, shutil, subprocess, sys, tempfile, unicodedata, zipfile
+import argparse, glob, json, os, re, shutil, sys, tempfile, unicodedata, zipfile
+sys.dont_write_bytecode = True  # 不往插件文件夹里写东西
+import plat
 
 a = argparse.ArgumentParser(); [a.add_argument(f"--{k}", default="") for k in ("now", "panel", "file", "to")]; a = a.parse_args()
-DOWN = os.path.expanduser("~/Downloads"); INSIDE = re.compile(r"^(?:[^/]+/)?team-board/(kit/.+|orca-plugin\.json)$")
+DOWN = plat.downloads(); INSIDE = re.compile(r"^(?:[^/]+/)?team-board/(kit/.+|orca-plugin\.json)$")
 NEED = ("version", ".source", "bots.json", "team/bin/card.py", "team/bin/modelrouter.py", "team/models.json"); MAX = 300e6
 def out(**x): print(json.dumps(x, ensure_ascii=False)); sys.exit(0 if x.get("ok") else 1)
 num = lambda v: [int(x) for x in re.findall(r"\d+", v)]
-
-def machine():
-    hw = subprocess.run(["ioreg", "-rd1", "-c", "IOPlatformExpertDevice"], capture_output=True, text=True).stdout
-    m = re.search(r'IOPlatformUUID" = "([^"]+)', hw); return m and hashlib.sha256(m[1].encode()).hexdigest()
 
 def look(f):
     """看一份 zip。不是这个面板导出的就返回 None。"""
@@ -24,7 +22,7 @@ def look(f):
             text = lambda n: z.read(have[n]).decode("utf-8").strip()
             v = text("kit/version")
             if not re.fullmatch(r"\d{4}-\d\d-\d\d \d\d:\d\d", v): return None
-            mine = text("kit/.source") == machine() and os.environ.get("WORKFLOW_TEST") != "1"
+            mine = text("kit/.source") == plat.machine() and os.environ.get("WORKFLOW_TEST") != "1"
             panel = json.loads(text("orca-plugin.json")).get("version", "") if "orca-plugin.json" in have else ""
             return {"file": os.path.basename(f), "version": v, "why": "mine" if mine else "old" if a.now and v < a.now else "same" if v == a.now else None, "panel": num(panel) > num(a.panel)}, have
     except (OSError, ValueError, zipfile.BadZipFile, RuntimeError, AttributeError): return None
@@ -53,5 +51,5 @@ def main():
     out(ok=True, best=next((x for x in found if not x["why"]), found[0] if found else None), broken=len(fs) - len(found))
 
 try: main()
-except PermissionError: out(ok=False, error="读不到“下载”文件夹。在系统设置的“隐私与安全性”里，允许 Orca 访问“下载”文件夹。")
+except PermissionError as e: out(ok=False, error=f"没有权限读写 {e.filename}。关掉正在用它的程序再试。" if plat.WIN else "读不到“下载”文件夹。在系统设置的“隐私与安全性”里，允许 Orca 访问“下载”文件夹。")
 except (OSError, zipfile.BadZipFile) as e: out(ok=False, error=f"没能取出工作流：{e}")

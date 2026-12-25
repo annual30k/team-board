@@ -110,26 +110,40 @@ const isMine = (c) => ['待批准', '卡住'].includes(c.status) || c.stopped
 
 /** 团队：固定一行，点谁看谁；鼠标放到头像上，看他在做什么。 */
 const WORD = (b) => ({ working: b.where === '专案' ? '在专案里做' : '在自己聊天里做', waiting: '等你回应', queued: b.approve ? '等你批准' : '下一个处理' }[b.state] ?? '空闲')
-const pick = (b) => () => { ui.bot = ui.bot === b.name ? null : b.name; draw(true) }
+const pick = (b) => () => { ui.bot = ui.bot === b.name ? null : b.name; if (ui.bot) loadChoices().catch(() => {}); draw(true) }
 const until = (ms) => { const d = new Date(ms); return ms - Date.now() < 864e5 ? clock(ms) : `${d.getMonth() + 1}/${d.getDate()}` }
 /** 一个账号的额度：每个时间段一条，写已用多少、什么时候重置。 */
 function quota(p) {
   if (!p) return h('p', 'soft', '这个账号不提供用量')
   return [p.off && h('p', 't-red', `${p.reason}${p.until ? `，${until(p.until)} 恢复` : ''}`),
-    p.windows?.length ? p.windows.map((w) => h('div', `win${w.used >= 90 ? ' t-red' : ''}`, h('span', '', w.name), bar(w.used, '', `${w.name}已用`), h('b', '', `已用 ${w.used}%`), h('span', 'soft', w.resets ? `${until(w.resets)} 重置` : ''))) : h('p', 'soft', '暂时读不到用量')]
+    p.windows?.length ? p.windows.map((w) => h('div', `win${w.used >= 90 ? ' t-red' : ''}`, h('span', '', w.name), bar(w.used, '', `${w.name}已用`), h('b', '', `已用 ${w.used}%`), h('span', 'soft', w.resets ? `${until(w.resets)} 重置` : ''))) : h('p', 'soft', '暂时读不到用量'),
+    p.windows?.some((w) => w.old) && h('p', 'soft', '这会儿读不到，先显示上次的用量。')]
 }
 const swap = (b, now, o, pools) => sheet({
-  title: `让${b.name}改用 ${o.name}？`, action: '改用', body: [h('p', '', `现在用 ${now.name}（${now.cli}），改成 ${o.name}（${o.cli}）。`), h('div', 'swap-quota', quota(pools[o.pool])), h('p', 'soft', '派活时额度用完会自动换，不用点。直接聊天要点“改用”，新开的聊天才生效。')],
+  title: `让${b.name}改用 ${o.name}？`, action: '改用', body: [h('p', '', `现在用 ${now.name}（${now.cli}），改成 ${o.name}（${o.cli}${thinks(o) ? `，思考强度${thinks(o)}` : ''}）。`), h('div', 'swap-quota', quota(pools[o.pool])), h('p', 'soft', '派活时额度用完会自动换，不用点。直接聊天要点“改用”，新开的聊天才生效。')],
   run: async () => { const r = await ask('bot.model', { name: b.name, label: o.label }); toast(`${b.name}以后用 ${o.name}${soulWord(r)}`); refresh() }
 })
 /** 换完模型，顺带说 SOUL.md 有没有跟着改。 */
 const soulWord = (r) => ({ ok: '，SOUL.md 也改好了', none: '。它的 SOUL.md 没有“运行在”那一行，没改', failed: '。但 SOUL.md 没改成' }[r?.soul] ?? '')
 const EFFORT = { low: '低', medium: '中', high: '高', xhigh: '很高', max: '最高' }
+const thinks = (o) => (o.effort ? EFFORT[o.effort] ?? o.effort : '')
 /** 换默认模型：先选型号，能调思考强度的再选强度。 */
+let choices = null
+/** 能选的型号第一次要问好几家 CLI，慢。点开 bot 时就先去读，读过的 5 分钟内直接用。 */
+function loadChoices() {
+  if (!choices || Date.now() - choices.at > 3e5) {
+    const c = choices = { at: Date.now(), list: ask('bot.choices') }
+    c.list.then((l) => { if (!l.length && choices === c) choices = null }, () => { if (choices === c) choices = null })
+  }
+  return choices.list
+}
 async function pickDefault(b, m) {
-  let list
-  try { list = await ask('bot.choices') } catch (e) { return toast(e.message, true) }
-  if (!list.length) return toast('现在读不到能选的模型', true)
+  const title = `${b.name}的默认模型`, wait = waitRows(2)
+  sheet({ title, action: '换成这个', loading: true, body: [h('p', 'soft', '正在读取能选的模型，第一次会慢一点'), wait] })
+  let list, bad
+  try { list = await loadChoices(); if (!list.length) bad = '现在读不到能选的模型' } catch (e) { bad = e.message }
+  if (!$('sheet').open || !wait.isConnected) return // 等的时候已经关掉了
+  if (bad) { $('sheet').close(); return toast(bad, true) }
   const at = Math.max(0, list.findIndex((o) => o.name === m.name && o.cli === m.cli)), pools = ui.board.models.pools
   const model = h('select', '', [...new Set(list.map((o) => o.cli))].map((cli) => { const g = h('optgroup', '', list.map((o, i) => { if (o.cli !== cli) return null; const n = h('option', '', o.name); n.value = i; n.selected = i === at; return n })); g.label = cli; return g }))
   const effort = h('select'), row = h('label', 'field', h('span', '', '思考强度'), effort), left = h('div', 'swap-quota')
@@ -140,7 +154,7 @@ async function pickDefault(b, m) {
     left.replaceChildren(...[pools[o.acct] && quota(pools[o.acct])].flat(9).filter(Boolean))
   }
   model.onchange = paint; paint()
-  sheet({ title: `${b.name}的默认模型`, action: '换成这个', keep: true, body: [h('div', 'edit choose', h('label', 'field', h('span', '', '模型'), model), row), left, h('p', 'soft', '新聊天和派的活用它。已经开着的聊天可能要在聊天里自己换。SOUL.md 里写的模型会一起改。')],
+  sheet({ title, action: '换成这个', body: [h('div', 'edit choose', h('label', 'field', h('span', '', '模型'), model), row), left, h('p', 'soft', '新聊天和派的活用它。已经开着的聊天可能要在聊天里自己换。SOUL.md 里写的模型会一起改。')],
     run: async () => { const o = list[model.value], r = await ask('bot.pick', { name: b.name, agent: o.agent, id: o.id, effort: effort.value || null }); toast(`${b.name}以后用 ${o.name}${soulWord(r)}`); refresh() } })
 }
 /** 剩余额度的圆环，中间放标志。像电量一样看。 */
@@ -156,9 +170,24 @@ function ring(o, left) {
 }
 const leftOf = (p) => (p?.off ? 0 : p?.windows?.length ? 100 - Math.max(...p.windows.map((w) => w.used)) : null)
 /** 编辑备用：从上到下依次换，每个账号只放一个。 */
-function editBackups(b, m, options) {
+function editBackups(b, m, team) {
+  let options = team
   const accts = [...new Set(options.map((o) => o.acct))].filter((a) => a !== m.pool), of = (a) => options.filter((o) => o.acct === a)
-  const full = (o) => `${o.name}${o.strong ? '（强）' : ''}`, box = h('div', 'edit')
+  const box = h('div', 'edit'), effort = Object.fromEntries(m.backups.filter((o) => o.effort).map((o) => [o.label, o.effort]))
+  // 每个型号能选哪些思考强度，要问各家 CLI；读到之前先显示已经选过的。
+  let can = []
+  const levels = (o) => can.find((c) => c.agent === o.agent && c.id === o.base)?.efforts ?? [], full = (o) => `${o.name}${o.strong && !levels(o).length ? '（强）' : ''}`
+  // 能选强度时，同一个型号的“强”和普通两条并成一条
+  const kindsOf = (o) => { const all = of(o.acct), list = all.some((k) => k.label === o.label) ? all : [o, ...all]; return list.filter((k, i) => k.label === o.label || !levels(k).length || !list.some((j, n) => j !== k && j.base === k.base && (j.label === o.label || n < i))) }
+  const option = (value, text, on) => { const n = h('option', '', text); n.value = value; n.selected = on; return n }
+  const strength = (o, i) => {
+    const now = effort[o.label] ?? o.level ?? '', list = [...new Set([...(o.level ? [] : ['']), ...levels(o), now])]
+    if (!levels(o).length && !effort[o.label]) return null
+    const sel = h('select', 'soft', list.map((e) => option(e, `思考强度：${e ? EFFORT[e] ?? e : '默认'}`, e === now)))
+    sel.setAttribute('aria-label', `${o.name} 的思考强度`); sel.dataset.key = `eff${i}`
+    sel.onchange = () => { if (sel.value) effort[o.label] = sel.value; else delete effort[o.label] }
+    return sel
+  }
   // 新加时先选别的 bot 也在用的型号，不会一加就是最贵的。
   const common = new Set(Object.values(ui.board.models.bots).flatMap((x) => x.backups.map((o) => o.label)))
   let list = m.backups.map((o) => o.label)
@@ -167,9 +196,9 @@ function editBackups(b, m, options) {
     const used = list.map((l) => find(l).acct), free = accts.filter((a) => !used.includes(a))
     box.replaceChildren(...[
       list.length ? h('ol', '', list.map((l, i) => {
-        const o = find(l), kinds = of(o.acct), sel = h('select', '', (kinds.some((k) => k.label === l) ? kinds : [o, ...kinds]).map((k) => { const n = h('option', '', full(k)); n.value = k.label; n.selected = k.label === l; return n }))
+        const o = find(l), sel = h('select', '', kindsOf(o).map((k) => option(k.label, full(k), k.label === l)))
         sel.setAttribute('aria-label', `第 ${i + 1} 个备用的型号`); sel.onchange = () => { list[i] = sel.value; paint(`sel${i}`) }; sel.dataset.key = `sel${i}`
-        return h('li', '', logo(o.icon, o.maker), h('div', '', sel, h('span', 'soft', o.cli)),
+        return h('li', '', logo(o.icon, o.maker), h('div', '', sel, h('div', 'how', h('span', 'soft', o.cli), strength(o, i))),
           btn('small', '↑', () => { [list[i - 1], list[i]] = [list[i], list[i - 1]]; paint(`up${i - 1}`) }, `up${i}`, { disabled: i === 0, title: '上移', 'aria-label': `${o.name} 上移` }),
           btn('small', '✕', () => { list.splice(i, 1); paint() }, `del${i}`, { title: '移除', 'aria-label': `移除 ${o.name}` }))
       })) : h('p', 'soft none', '没有备用。额度用完时，派给他的活会停下来等。'),
@@ -178,29 +207,34 @@ function editBackups(b, m, options) {
     if (focus) box.querySelector(`[data-key="${focus}"]`)?.focus()
   }
   paint()
-  const save = async (labels, text) => { const r = await ask('bot.backups', { name: b.name, labels }); toast(text + soulWord(r)); refresh() }
+  loadChoices().then((l) => {
+    // 团队配置里还没有的型号也能选；同一家的按 Orca 的顺序，新的在前
+    const at = (o) => { const i = l.findIndex((c) => c.agent === o.agent && c.id === o.base); return i < 0 ? 999 : i }
+    can = l; options = [...team, ...l.filter((c) => !team.some((o) => o.agent === c.agent && o.base === c.id))].sort((x, y) => at(x) - at(y))
+    if (box.isConnected) paint(box.contains(document.activeElement) ? document.activeElement.dataset.key : null)
+  }, () => {})
+  const save = async (labels, text) => { const r = await ask('bot.backups', { name: b.name, labels, efforts: labels && Object.fromEntries(labels.filter((l) => effort[l]).map((l) => [l, effort[l]])) }); toast(text + soulWord(r)); refresh() }
   const reset = m.custom && btn('text', '恢复默认顺序', async () => { try { await save(null, `${b.name}的备用已恢复默认`); $('sheet').close() } catch (e) { toast(e.message, true) } })
   sheet({ title: `${b.name}的备用模型`, action: '保存', keep: true, body: [h('p', 'soft', '额度用完时，从上往下依次换。同一个账号的额度是一起用完的，所以每个账号只放一个。'), box, reset],
     run: () => save(list, `${b.name}的备用已保存`) })
 }
-/** 上面是最近的聊天正在用的，下面一排是用完后依次换的；点备用看额度、改用。聊天里临时换过模型时，另写一行默认的。 */
+/** 上面是主人设的默认模型，下面一排是用完后依次换的；点备用看额度、改用。最近的聊天用的不一样时，另写一行说明。 */
 function botModel(b, m, pools, options) {
   if (!m) return null
-  const x = m.live ?? m
   const off = (o) => pools[o.pool]?.off, next = off(m) ? m.backups.find((o) => !off(o)) : null
   const word = (o) => { const p = pools[o.pool], left = leftOf(p); return p?.off ? (p.until ? `${until(p.until)} 恢复` : p.reason) : left === null ? '用量未知' : `剩 ${left}%` }
   const tone = (o) => { const left = leftOf(pools[o.pool]); return off(o) ? 'off' : left !== null && left <= 10 ? 'low' : '' }
   const edit = btn('text', m.backups.length ? '编辑' : '加备用', () => editBackups(b, m, options), `edit${b.name}`, { 'aria-label': `编辑${b.name}的备用模型` })
   return h('div', 'bot-model',
-    h('div', `using ${off(x) ? '' : 'on'} ${tone(x)}`, ring(x, leftOf(pools[x.pool])), h('div', '', h('b', '', x.name), h('span', 'soft', [x.maker, `用 ${x.cli} 运行`].filter(Boolean).join('，'))), h('span', 'left-word', off(x) ? '用完了' : '正在用')),
-    quota(pools[x.pool]),
-    h('div', 'between next-head', h('span', 'soft', m.live ? `最近的聊天用的是它。默认是 ${m.name}${off(m) ? '（用完了）' : ''}，新聊天和派的活用默认` : '这是默认模型，新聊天和派的活也用它'), btn('text', '更换', () => pickDefault(b, m), `pick${b.name}`, { 'aria-label': `更换${b.name}的默认模型` })),
-    h('div', 'between next-head', h('span', 'soft', next ? `派的活由 ${next.name} 顶替` : m.backups.length ? `${m.live ? '默认的' : ''}用完后依次换` : '没有备用，用完就停'), edit),
-    m.backups.length > 0 && h('ol', 'nexts', m.backups.map((o) => h('li', '', btn(`${o === next ? 'on' : ''} ${tone(o)}`, [ring(o, leftOf(pools[o.pool])), h('span', 'nm', h('b', '', o.name.split(' ')[0]), h('span', '', o.name.split(' ').slice(1).join(' '))), h('span', 'left-word', word(o))], () => swap(b, m, o, pools), `swap${b.name}${o.label}`, { title: `${o.name}，${word(o)}`, 'aria-label': `备用 ${o.name}，${o === next ? '顶替中，' : ''}${word(o)}` })))))
+    h('div', `using ${off(m) ? '' : 'on'} ${tone(m)}`, ring(m, leftOf(pools[m.pool])), h('div', '', h('b', '', m.name), h('span', 'soft', [m.maker, `用 ${m.cli} 运行`, thinks(m) && `思考强度${thinks(m)}`].filter(Boolean).join('，'))), h('span', 'left-word', off(m) ? '用完了' : '默认')),
+    quota(pools[m.pool]),
+    h('div', 'between next-head', h('span', 'soft', `新聊天和派的活用它。${m.live ? `最近那个聊天还在用 ${m.live.name}，要换得在那个聊天里换` : ''}`), btn('text', '更换', () => pickDefault(b, m), `pick${b.name}`, { 'aria-label': `更换${b.name}的默认模型` })),
+    h('div', 'between next-head', h('span', 'soft', next ? `派的活由 ${next.name} 顶替` : m.backups.length ? '用完后依次换' : '没有备用，用完就停'), edit),
+    m.backups.length > 0 && h('ol', 'nexts', m.backups.map((o) => h('li', '', btn(`${o === next ? 'on' : ''} ${tone(o)}`, [ring(o, leftOf(pools[o.pool])), h('span', 'nm', h('b', '', o.name.split(' ')[0]), h('span', '', o.name.split(' ').slice(1).join(' '))), h('span', 'left-word', word(o), thinks(o) && h('span', '', `强度${thinks(o)}`))], () => swap(b, m, o, pools), `swap${b.name}${o.label}`, { title: `${o.name}，${thinks(o) ? `思考强度${thinks(o)}，` : ''}${word(o)}`, 'aria-label': `备用 ${o.name}，${o === next ? '顶替中，' : ''}${word(o)}` })))))
 }
-/** 每个头像至少留 52 宽，一行最多 8 个；放不下就换行，每行人数尽量一样。 */
+/** 每个头像至少留 44 宽，一行最多 8 个；放不下就换行，每行人数尽量一样。 */
 function fitWall(wall) {
-  const n = wall.children.length, room = Math.max(1, Math.min(8, Math.floor((document.documentElement.clientWidth - 24) / 52)))
+  const n = wall.children.length, room = Math.max(1, Math.min(8, Math.floor((document.documentElement.clientWidth - 24) / 44)))
   wall.style.gridTemplateColumns = `repeat(${Math.ceil(n / Math.ceil(n / room))}, minmax(0, 1fr))`
 }
 addEventListener('resize', () => { const w = document.querySelector('.wall'); if (w) fitWall(w) })
@@ -215,7 +249,7 @@ function showTip(name) {
   const tip = $('tip'), at = name && [...document.querySelectorAll('.wall button')].find((x) => x.dataset.key === name), b = at && name !== ui.bot && ui.board.bots.find((x) => x.name === name)
   ui.tip = b ? name : null; tip.hidden = !b || ui.board.partial || dragging || $('home').hidden
   if (tip.hidden) return
-  const set = ui.board.models.bots[name], m = set?.live ?? set
+  const m = ui.board.models.bots[name]
   patch(tip, [h('p', '', h('b', '', name), ` ${WORD(b)}${b.doing ? `：${b.doing}` : ''}`), ...(m ? [h('p', 'soft', `${m.cli}，${m.name}`)] : [])])
   const r = at.getBoundingClientRect(), wide = document.documentElement.clientWidth
   tip.style.left = `${Math.max(8, Math.min(r.left + r.width / 2 - tip.offsetWidth / 2, wide - tip.offsetWidth - 8))}px`
@@ -228,17 +262,32 @@ $('team').addEventListener('pointerdown', () => showTip(null))
 $('team').addEventListener('focusin', (e) => { if (e.target.matches(':focus-visible')) showTip(tipAt(e)) })
 $('team').addEventListener('focusout', () => showTip(null))
 addEventListener('scroll', () => showTip(null), { passive: true })
+/** 自己新建的 bot：写一句它负责什么，就登记进团队，Alex管家 会派活给它。 */
+function joinSheet(b) {
+  const what = line(b.joined ? b.role : '', '比如：整理客户反馈，写成需求')
+  what.maxLength = 100
+  const done = async (name, input, said) => {
+    const r = await ask(name, { name: b.name, ...input })
+    toast(r.failed.length ? `${said}，但 ${r.failed.join('、')} 的说明没写成，再保存一次试试` : said, r.failed.length > 0); refresh()
+  }
+  sheet({ title: b.joined ? `${b.name}负责什么？` : `让${b.name}加入团队`, action: b.joined ? '保存' : '加入团队', keep: true, body: [label('负责什么', what),
+    h('p', 'soft', 'Alex管家 按这句话派活给它。新开的聊天才知道，已经开着的不变。'),
+    b.joined && btn('text t-red', '移出团队', async () => { try { await done('bot.leave', {}, `${b.name}已移出团队`); $('sheet').close() } catch (e) { toast(e.message, true) } })],
+    run: () => done('bot.join', { duty: what.value }, b.joined ? '已保存' : `${b.name}已加入团队`) })
+  what.focus()
+}
 function teamNode(bots, models) {
   const open = bots.find((b) => b.name === ui.bot)
   const yours = (b) => b.state === 'waiting' || (b.state === 'queued' && b.approve)
-  const face = (b) => { const set = models.bots[b.name], m = set?.live ?? set; return h('span', 'face-box', badge(b, 'face'), m && logo(m.cliIcon, m.cli, `cli${models.pools[m.pool]?.off ? ' off' : ''}`)) }
+  const face = (b) => { const m = models.bots[b.name]; return h('span', 'face-box', badge(b, 'face'), m && logo(m.cliIcon, m.cli, `cli${models.pools[m.pool]?.off ? ' off' : ''}`)) }
   const wall = h('div', 'wall', bots.map((b) => btn(`${b.state}${yours(b) ? ' yours' : ''}${b === open ? ' sel' : ''}`, [face(b), h('span', '', b.name.replace(/^(Alex)管家$/, '$1'))], pick(b), b.name, { 'aria-expanded': String(b === open), 'aria-label': `${b.name}，${b.state === 'idle' ? '空闲' : `${WORD(b)}，${b.doing}`}` })))
   fitWall(wall); dragWall(wall, bots)
   return [wall,
     open && ui.board.partial && byId(open.name, h('div', 'list', h('p', 'soft pad bot-row', '正在读取'))),
     open && !ui.board.partial && byId(open.name, h('div', 'list', h('div', 'bot-row', h('div', 'between', h('p', '', h('b', '', open.name), ` ${open.state === 'idle' ? '现在空闲' : `${WORD(open)}：${open.doing}`}`), btn('text', '收起', pick(open), 'botclose')),
       open.percent !== null && bar(open.percent, yours(open) ? 't-amber' : '', `${open.name} 手上的卡`),
-      h('dl', '', h('dt', '', '负责'), h('dd', '', open.role), open.duty.length > 0 && [h('dt', '', '流程里'), h('dd', '', open.duty.join('、'))], jobRow(open), h('dt', '', '上次说'), h('dd', '', open.said || '还没有记录', open.last && h('span', 'soft', ' ', timer(open.last, '', '前'))))),
+      h('dl', '', h('dt', '', '负责'), h('dd', '', open.role, open.joined && [' ', btn('text', '修改', () => joinSheet(open), 'joinedit', { 'aria-label': `修改${open.name}负责什么` })]), open.duty.length > 0 && [h('dt', '', '流程里'), h('dd', '', open.duty.join('、'))], jobRow(open), h('dt', '', '上次说'), h('dd', '', open.said || '还没有记录', open.last && h('span', 'soft', ' ', timer(open.last, '', '前')))),
+      open.extra && !open.joined && h('div', 'join', h('p', 'soft', '加入后，Alex管家 会派活给它，搬到另一台电脑也会带上它。'), h('div', 'row', btn('main', '加入团队', () => joinSheet(open), 'join')))),
       botModel(open, models.bots[open.name], models.pools, models.options))) ].flat(9).filter(Boolean)
 }
 
@@ -250,8 +299,15 @@ function cardsIn(view, d = ui.board) {
   const rest = d.cards.filter((c) => !isMine(c)), needs = [...new Set(rest.filter((c) => c.need).map((c) => c.need))]
   return [...rest.filter((c) => !c.need), ...needs.flatMap((n) => d.cards.filter((c) => c.need === n))]
 }
+/** 没有开发卡、但正在跑的：bot 自己的聊天，或者专案里别的会话。点 bot 的那行，在上面看他的详情。 */
+function workRow(w) {
+  const b = ui.board.bots.find((x) => x.name === w.who)
+  const kids = [b ? badge(b, 'mid') : badge({ who: w.agent === 'claude' ? 'Claude' : w.agent === 'antigravity' ? 'Gemini' : w.agent }, 'mid'),
+    h('div', 'lead', h('h3', '', w.title), h('p', 'now', h('b', w.waiting ? 'wants' : 'runs', w.waiting ? '等你回应' : b ? `${w.who} 在聊天里做` : `在专案 ${w.project} 里做`), w.at && timer(w.at, '，', '前更新')), w.said && h('p', 'soft clamp', w.said))]
+  return byId(w.id, b ? btn('gone work', kids, () => { if (ui.bot !== w.who) ui.bot = w.who; draw(true); scrollTo(0, 0) }, w.id) : h('div', 'gone work still', kids))
+}
 function listView(d) {
-  const cards = cardsIn(ui.view, d)
+  const cards = cardsIn(ui.view, d), working = d.working ?? []
   if (ui.view === '待处理') {
     // 默认展开第一张，处理完自动换下一张；自己收起的就不再打开。
     if (ui.open !== null && !cards.some((c) => c.id === ui.open)) ui.open = cards[0]?.id
@@ -259,7 +315,9 @@ function listView(d) {
   }
   if (ui.view === '已结束') return endedView(cards)
   const solo = cards.filter((c) => !c.need), needs = [...new Set(cards.filter((c) => c.need).map((c) => c.need))]
-  return cards.length ? [solo.length > 0 && byId('solo', h('div', 'list', solo.map(cardNode))), ...needs.map((n) => groupNode(n, d.cards.filter((c) => c.need === n), d.recent))].filter(Boolean) : [h('p', 'empty', '现在没有在做的卡。')]
+  if (d.partial && !cards.length) return [waitRows(2)]
+  const chats = working.length > 0 && byId('working', h('div', 'list', working.map(workRow)))
+  return cards.length || chats ? [chats, solo.length > 0 && byId('solo', h('div', 'list', solo.map(cardNode))), ...needs.map((n) => groupNode(n, d.cards.filter((c) => c.need === n), d.recent))].filter(Boolean) : [h('p', 'empty', '现在没有 bot 在做事。')]
 }
 
 /** 结束的卡按结果分两组：先看做成了什么，再看哪些没做、为什么。 */
@@ -401,23 +459,28 @@ function accounts({ models: m }) {
       quota(p), h('p', 'soft', who.length ? `${who.join('、')}在用` : '现在没有 bot 用，只作备用'))
   })
 }
-const chainRow = (c, pools) => h('div', 'flow', h('p', '', c.title), h('ol', '', c.list.map((o) => h('li', o.label === c.now ? 'on' : pools[o.pool]?.off ? 'off' : '', logo(o.icon, o.maker, 'mini'), h('span', '', o.name)))))
+const chainRow = (c, pools) => h('div', 'flow', h('p', '', c.title), h('ol', '', c.list.map((o) => h('li', o.label === c.now ? 'on' : pools[o.pool]?.off ? 'off' : '', logo(o.icon, o.maker, 'mini'), h('span', '', [o.name, thinks(o) && `强度${thinks(o)}`].filter(Boolean).join('，'))))))
 function usageView(s, d) {
-  if (d.partial) return [h('p', 'soft pad', '正在读取')]
+  if (d.partial) return [waitRows(4)]
   return [section('账号额度', h('div', 'panel', accounts(d))),
-    d.models.chains.length ? section('专案里用哪个模型', h('div', 'panel', d.models.chains.map((c) => chainRow(c, d.models.pools)), h('p', 'soft next', '加粗的是现在会用的。前面的用完了，自动换后面的。'))) : null,
+    d.models.chains.length ? section('专案里用哪个模型', h('div', 'panel', d.models.chains.map((c) => chainRow(c, d.models.pools)), h('p', 'soft next', '加粗的是现在会用的，前面的用完了自动换后面的。要改就点这个 bot，换他的默认模型或备用。审查尽量不用写代码的那个模型。'))) : null,
     ...statsView(s)].filter(Boolean)
 }
 function statsView(s) {
-  if (!s) return [h('p', 'soft pad', '正在读取')]
+  if (!s) return [waitRows(4)]
   if (s.error) return [h('p', 'note t-red', s.error)]
-  const max = Math.max(1, ...s.days.map((d) => d.tokens)), top = Math.max(1, ...s.models.map((m) => m.tokens))
+  const w = s.week, max = Math.max(1, ...w.days.map((d) => d.tokens)), most = Math.max(1, ...w.models.map((m) => m.tokens), ...w.bots.map((b) => b.tokens)), top = Math.max(1, ...s.models.map((m) => m.tokens))
   const gone = s.drops.reduce((n, x) => n + x.n, 0)
   return [
     gone > 0 && section('最近 30 天为什么取消', h('div', 'panel', s.drops.map((x) => h('div', 'model', h('div', 'between', h('b', '', x.why), h('span', '', `${x.n} 张`)), bar(Math.round((x.n / gone) * 100), '', x.why))))),
-    section('专案最近 7 天', h('div', 'panel', h('p', 'big', wan(s.days.reduce((n, d) => n + d.tokens, 0)), h('small', '', ' token')), h('p', 'soft', '只算专案里的开发和审查，不含 bot 聊天。'),
-      h('ol', 'days', s.days.map((d, n) => { const i = h('i'); i.style.height = `${Math.max(d.tokens ? 4 : 2, Math.round((d.tokens / max) * 84))}px`; return h('li', n === s.days.length - 1 ? 'today' : '', h('span', '', d.tokens ? wan(d.tokens) : ''), i, h('time', '', d.day.replace(/^0/, '').replace('-0', '-').replace('-', '/'))) })))),
-    section('各模型的表现', h('div', 'panel', s.models.length ? s.models.map((m) => h('div', 'model', h('div', 'between', h('b', 'named', LOGO[m.name] && logo(LOGO[m.name], m.name, 'mini'), m.name), h('span', '', wan(m.tokens))), bar(Math.round((m.tokens / top) * 100), '', `${m.name} 用量`),
+    section('最近 7 天', h('div', 'panel', h('p', 'big', wan(w.card + w.bot), h('small', '', ' token')), h('p', 'soft', w.missing ? '只有专案里的开发和审查。bot 聊天的用量没读到。' : `专案 ${wan(w.card)}，bot 聊天 ${wan(w.bot)}。大部分是重读前文，走缓存，比新内容便宜得多。`),
+      h('ol', 'days', w.days.map((d, n) => { const i = h('i'); i.style.height = `${Math.max(d.tokens ? 4 : 2, Math.round((d.tokens / max) * 84))}px`; return h('li', n === w.days.length - 1 ? 'today' : '', h('span', '', d.tokens ? wan(d.tokens) : ''), i, h('time', '', d.day.replace(/^0/, '').replace('-0', '-').replace('-', '/'))) })))),
+    w.models.length > 0 && section('最近 7 天，各模型用了多少', h('div', 'panel', w.models.map((m) => h('div', 'model', h('div', 'between', h('b', 'named', LOGO[m.name] && logo(LOGO[m.name], m.name, 'mini'), m.name), h('span', '', wan(m.tokens))), bar(Math.round((m.tokens / most) * 100), '', `${m.name} 最近 7 天用量`),
+      h('p', 'soft', [m.card && `专案 ${wan(m.card)}`, m.bot && `bot 聊天 ${wan(m.bot)}`].filter(Boolean).join('；')))))),
+    w.bots.length > 0 && section('最近 7 天，各 bot 聊天用了多少', h('div', 'panel', w.bots.map((b) => h('div', 'model', h('div', 'between', h('b', '', b.name), h('span', '', wan(b.tokens))), bar(Math.round((b.tokens / most) * 100), '', `${b.name} 最近 7 天用量`),
+      h('p', 'soft', `${b.models.join('、')}；调用 ${b.calls} 次，平均每次 ${wan(Math.round(b.tokens / b.calls))}`))),
+      h('p', 'soft next', 'Orca 的自动整理不留记录，这里没算。'))),
+    section('各模型在专案里的表现', h('div', 'panel', s.models.length ? s.models.map((m) => h('div', 'model', h('div', 'between', h('b', 'named', LOGO[m.name] && logo(LOGO[m.name], m.name, 'mini'), m.name), h('span', '', wan(m.tokens))), bar(Math.round((m.tokens / top) * 100), '', `${m.name} 用量`),
       h('p', 'soft', [m.dev && `写代码 ${m.dev} 张，${m.first} 张一次做对`, m.reviews && `审查 ${m.reviews} 次，打回 ${m.rejects} 次`].filter(Boolean).join('；')))) : h('p', 'soft', '还没有记录。'),
       s.cards ? h('p', 'soft next', `共 ${s.cards} 张卡，平均每张 ${wan(Math.round(s.tokens / s.cards))} token。${s.cards < 10 ? '卡还不多，数字仅供参考。' : ''}`) : null))
   ]

@@ -12,11 +12,16 @@ A bot gets every task in a new chat (--chat new, the default), so one task never
 context along; --chat home or --chat <id> (from `orca bot chats`) continues an existing chat.
 For a bot, --worktree is written into the message, since a bot picks its own folder.
 
---level picks the chain "<chain>-<level>" when it exists (e.g. code-low, plan-high). The role's own
-bot is tried first only when its model pool is the same as that chain's first choice.
+--level picks the chain "<chain>-<level>" when it exists (e.g. code-low, plan-high). Then the role's
+own bot is tried first only when its model pool is the same as that chain's first choice. Without such
+a chain, --level changes nothing: the bot still goes first.
+
+A pool is skipped while it is marked exhausted, and also when Orca shows the account's real quota at
+100%. The bot's pool follows the model it really uses in Orca, wherever the owner changed it.
 
 A role with its own "backups" list in models.json (the owner sets it in the board panel) uses the
-bot, then that list; its chain and --level are then ignored.
+bot, then that list; its chain and --level are then ignored. Its "efforts" ({label: level}) says how
+hard each of those stand-ins thinks; a label without one keeps the model's own default.
 
 A development card made by `card new` runs in the project itself: sending one to 全栈哥 starts
 `card start`, and sending one to 找茬姬 is refused, because the card flow already reviews it.
@@ -35,7 +40,90 @@ step. Nothing was marked and no other candidate was tried, so continue the same 
 of switching models.
 Config: ~/.orca/team/models.json   State: ~/.orca/team/state/exhausted.json
 """
-import json, os, re, subprocess, sys, tempfile, time, urllib.request
+import json, os, re, shutil, sqlite3, subprocess, sys, tempfile, time, urllib.request
+from pathlib import Path
+
+# ---------- Windows 和 Mac 的差别都收在这一段 ----------
+WIN = os.name == "nt"
+if WIN:
+    import msvcrt
+    os.environ["PYTHONUTF8"] = "1"  # Windows 默认不是 UTF-8，中文会乱码：自己和子进程都改成 UTF-8
+    for s in (sys.stdin, sys.stdout, sys.stderr):
+        if s:
+            s.reconfigure(encoding="utf-8")
+
+    class _Popen(subprocess.Popen):
+        """不弹黑窗口；命令按 PATH 找，.exe 和 .cmd 都认。"""
+        def __init__(self, args, *a, **k):
+            k["creationflags"] = k.get("creationflags", 0) | 0x08000000  # CREATE_NO_WINDOW
+            if k.get("text"):
+                k.setdefault("encoding", "utf-8")
+            if isinstance(args, (list, tuple)):
+                args = [shutil.which(args[0], path=(k.get("env") or os.environ).get("PATH")) or args[0], *args[1:]]
+            super().__init__(args, *a, **k)
+    subprocess.Popen = _Popen
+    ORCA_DATA = os.environ.get("ORCA_USER_DATA_PATH") or os.path.join(os.environ.get("APPDATA") or os.path.expanduser("~/AppData/Roaming"), "orca")
+    BIN_DIRS = [os.path.expanduser("~/.local/bin"), os.path.join(os.environ.get("APPDATA", ""), "npm"),
+                os.path.join(os.environ.get("LOCALAPPDATA", ""), "Programs", "Orca", "resources", "bin")]
+else:
+    import fcntl
+    ORCA_DATA = os.path.expanduser("~/Library/Application Support/orca")
+    BIN_DIRS = [os.path.expanduser("~/.local/bin"), "/opt/homebrew/bin", "/usr/local/bin"]
+# 提示词走标准输入：Windows 的命令行最长 3.2 万字，审查的改动经常超过。
+PIPED = WIN or bool(os.environ.get("CARD_STDIN"))
+
+
+def lock(f, blocking=True):
+    """锁住整个文件，拿不到返回 False。进程退出或关掉文件，锁自动放开。"""
+    while True:
+        try:
+            if WIN:
+                f.seek(0)
+                msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                fcntl.flock(f, fcntl.LOCK_EX | (0 if blocking else fcntl.LOCK_NB))
+            return True
+        except OSError:
+            if not blocking:
+                return False
+            time.sleep(0.1)
+
+
+def steady(fn, *a):
+    """Windows 上别的程序正好在读这个文件时会被拒绝，等一下再来。"""
+    for i in range(60 if WIN else 1):
+        try:
+            return fn(*a)
+        except PermissionError:
+            if i == (59 if WIN else 0):
+                raise
+            time.sleep(0.05)
+
+
+def kill_tree(pid):
+    """Windows：停掉这个进程和它开的所有进程。"""
+    subprocess.run(["taskkill", "/T", "/F", "/PID", str(pid)], capture_output=True, timeout=30)
+
+
+def bash():
+    """验收命令按 bash 写。Windows 用 Git 自带的；System32 里那个 bash 是 WSL，看不到这边的工具，不能用。"""
+    if not WIN:
+        return "bash"
+    up = os.path.abspath(shutil.which("git") or "")
+    for _ in range(4):
+        up = os.path.dirname(up)
+        if os.path.exists(os.path.join(up, "bin", "bash.exe")):
+            return os.path.join(up, "bin", "bash.exe")
+    return None
+
+
+def cmds(text):
+    """给 bot 看的命令。Windows 没有 card 这个快捷方式，换成在 Git Bash 和 PowerShell 里都能跑的写法。"""
+    if not WIN:
+        return text
+    py = "py" if shutil.which("py") else "python"
+    return re.sub(r"~/\.orca/team/bin/(card|modelrouter)(?![\w.-])", lambda m: f'{py} "$HOME/.orca/team/bin/{m[1]}.py"', text)
+
 
 TEAM = os.path.expanduser("~/.orca/team")
 CFG = os.path.join(TEAM, "models.json")
@@ -60,13 +148,13 @@ def load_state():
 
 def save_state(s):
     os.makedirs(os.path.dirname(STATE), exist_ok=True)
-    with open(STATE, "w", encoding="utf-8") as f:
+    with open(STATE, "w", encoding="utf-8", newline="\n") as f:
         json.dump(s, f, ensure_ascii=False, indent=2)
 
 
 def log(msg):
     os.makedirs(os.path.dirname(LOG), exist_ok=True)
-    with open(LOG, "a", encoding="utf-8") as f:
+    with open(LOG, "a", encoding="utf-8", newline="\n") as f:
         f.write(time.strftime("%Y-%m-%d %H:%M:%S ") + msg + "\n")
 
 
@@ -80,9 +168,12 @@ def mark(pool, hours=None, reason=""):
     log(f"mark {pool} {h}h {reason}")
 
 
+HIT_LIMIT = re.compile(r"hit your [\w -]{1,30}limit")  # Claude: You've hit your weekly limit · resets …
+
+
 def is_limit(text, cfg):
     t = (text or "").lower()
-    return any(p.lower() in t for p in cfg["limitPatterns"])
+    return bool(HIT_LIMIT.search(t)) or any(p.lower() in t for p in cfg["limitPatterns"])
 
 
 def is_network(text, cfg):
@@ -152,6 +243,77 @@ def reachable(url):
         return hasattr(e, "code")
 
 
+def tuned(spec, effort):
+    """这个备用模型按主人在面板里选的思考强度跑。Antigravity 的型号名自带强度（-medium），另外指定时要去掉。"""
+    if not effort:
+        return spec
+    model = re.sub(r"-(low|medium|high)$", "", spec["model"]) if spec.get("agent") == "antigravity" else spec["model"]
+    return {**spec, "model": model, "effort": effort}
+
+
+def read_db(file, query, *args):
+    """只读查一次。读不到就抛 sqlite3.Error。"""
+    for flag in ("mode=ro", "mode=ro&immutable=1"):  # 别的程序收起 -wal 后 ro 打不开，这时主文件就是全的
+        con = None
+        try:
+            con = sqlite3.connect(f"{Path(file).as_uri()}?{flag}", uri=True, timeout=2)
+            return con.execute(query, args).fetchall()
+        except sqlite3.Error:
+            if "immutable" in flag:
+                raise
+        finally:
+            if con:
+                con.close()
+
+
+def saved_bots():
+    """Orca 里每个 bot 的正式设置（工具、型号、思考强度）。只读；读不到返回空的。"""
+    try:
+        rows = read_db(os.path.join(ORCA_DATA, "profiles/local-default/profile-state.db"), "select payload from profile_state_documents where domain in ('bots','botsNewerAgents')")
+        return [b for (p,) in rows for b in json.loads(p) if isinstance(b, dict)]
+    except (sqlite3.Error, ValueError, TypeError):
+        return []
+
+
+def bot_pool(r):
+    """这个 bot 现在用的是哪个账号的额度，按 Orca 里的正式设置算；读不到才用 models.json 里记的。"""
+    b = next((b for b in saved_bots() if b.get("id") == r.get("bot")), {})
+    agent, model = b.get("agent") or "", str((b.get("launch") or {}).get("model") or "")
+    if agent == "antigravity":
+        return "antigravity-claude" if "claude" in model else "gemini-helium"
+    return {"claude": "claude-sonnet", "codex": "codex", "opencode": "opencode", "opencode2": "opencode"}.get(agent, r["pool"])
+
+
+_spent = (0, set())
+
+
+def spent():
+    """真实额度已经到 100% 的额度池，问 Orca，一分钟内不重复问。问不到就当都没用完，照旧靠报错来换。"""
+    global _spent
+    if time.time() - _spent[0] < 60:
+        return _spent[1]
+    out = set()
+    try:
+        limits = json.loads(sh(["orca", "account", "list", "--json"], timeout=15)[1])["result"]["rateLimits"]
+        def full(*windows, old=False):
+            now = time.time() * 1000
+            return any(w and (w.get("usedPercent") or 0) >= 100 and (w["resetsAt"] > now if w.get("resetsAt") else not old) for w in windows)
+        for name, pools in (("claude", ("claude-sonnet", "claude-opus")), ("opencodeGo", ("opencode",)), ("codex", ("codex",)), ("antigravity", ("gemini-helium", "gemini-neon", "gemini-hydrogen"))):
+            a = limits.get(name) or {}
+            if a.get("status") not in ("ok", "error"):
+                continue
+            old, buckets = a["status"] == "error", a.get("buckets") if name == "antigravity" else None
+            windows = [b for b in buckets if str(b.get("id")).startswith("gemini-")] if buckets else [a.get(k) for k in ("session", "weekly", "monthly")]
+            if full(*windows, old=old):
+                out.update(pools)
+            if full(*[b for b in buckets or [] if str(b.get("id")).startswith("3p-")], old=old):
+                out.add("antigravity-claude")
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.SubprocessError):
+        out = set()
+    _spent = (time.time(), out)
+    return out
+
+
 def candidates(cfg, role_or_chain, use_bot=True, level=None):
     """Yield (label, spec) in order."""
     roles, chains, cands = cfg["roles"], cfg["chains"], cfg["candidates"]
@@ -161,15 +323,15 @@ def candidates(cfg, role_or_chain, use_bot=True, level=None):
         r = roles[role_or_chain]
         if "backups" in r:  # set by the owner in the board panel: the bot, then exactly these
             if use_bot and r.get("bot"):
-                yield (f"bot:{r['bot']}", {"kind": "bot", "bot": r["bot"], "pool": r["pool"]})
+                yield (f"bot:{r['bot']}", {"kind": "bot", "bot": r["bot"], "pool": bot_pool(r)})
             for name in r["backups"]:
                 if name in cands:
-                    yield (name, cands[name])
+                    yield (name, tuned(cands[name], (r.get("efforts") or {}).get(name)))
             return
         chain = chains[leveled(r["chain"])]
         first_pool = cands[chain[0]]["pool"] if chain else None
-        if use_bot and r.get("bot") and (not level or r["pool"] == first_pool):
-            yield (f"bot:{r['bot']}", {"kind": "bot", "bot": r["bot"], "pool": r["pool"]})
+        if use_bot and r.get("bot") and (leveled(r["chain"]) == r["chain"] or bot_pool(r) == first_pool):
+            yield (f"bot:{r['bot']}", {"kind": "bot", "bot": r["bot"], "pool": bot_pool(r)})
     elif role_or_chain in chains:
         chain = chains[leveled(role_or_chain)]
     else:
@@ -179,7 +341,7 @@ def candidates(cfg, role_or_chain, use_bot=True, level=None):
 
 
 def available(spec, state):
-    if spec["pool"] in state:
+    if spec["pool"] in state or spec["pool"] in spent():
         return False
     if spec.get("probe") and not reachable(spec["probe"]):
         return False
@@ -197,7 +359,7 @@ def role_spec_file(role, spec_path):
         return spec_path
     head = open(soul, encoding="utf-8").read()
     fd, path = tempfile.mkstemp(prefix=f"role-{role}-", suffix=".md")
-    with os.fdopen(fd, "w", encoding="utf-8") as f:
+    with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
         cfg_roles = load_cfg()["roles"]
         intro = (f"你现在代班岗位「{role}」（原岗位的模型额度暂时用尽）。岗位说明：" if cfg_roles.get(role, {}).get("bot")
                  else f"你现在担任「{role}」，只处理下面这一个任务。岗位说明：")
@@ -209,10 +371,10 @@ def in_orca_session(env=None):
     return any((os.environ if env is None else env).get(k) for k in ("ORCA_AGENT_SESSION_ID", "ORCA_TERMINAL_HANDLE", "ORCA_PANE_KEY", "ORCA_AGENT_LAUNCH_TOKEN"))
 
 
-def sh(args, timeout=900, cwd=None, env=None):
+def sh(args, timeout=900, cwd=None, env=None, feed=None):
     """Run one candidate; stdout and stderr stay apart so Hermes' own error copy can be told
     from the text the model wrote."""
-    p = subprocess.run(args, capture_output=True, text=True, timeout=timeout, cwd=cwd, env=env)
+    p = subprocess.run(args, capture_output=True, text=True, timeout=timeout, cwd=cwd, env=env, input=feed)
     return p.returncode, p.stdout or "", p.stderr or ""
 
 
@@ -234,6 +396,9 @@ def send_bot(bot, subject, body_file, chat="new", env=None):
     return rc == 0, out + err
 
 
+BOT_ERROR = re.compile(r"\s*(API Error|Failed to authenticate|You['’]ve hit your [\w -]{1,30}limit)")
+
+
 def bot_early_error(bot, subject, since, wait=None):
     """The send succeeds even when the bot's model cannot be reached; the error only shows up in
     its new chat a moment later. Watch that chat briefly and return its error text, or ""."""
@@ -250,7 +415,7 @@ def bot_early_error(bot, subject, since, wait=None):
             if subject in (c.get("title") or "") and (c.get("lastActivityAt") or 0) / 1000 >= since - 5:
                 said = c.get("lastSaid") or ""
                 if said:
-                    return said if said.lstrip().startswith("API Error") else ""
+                    return said if BOT_ERROR.match(said) else ""
     return ""
 
 
@@ -271,7 +436,7 @@ def try_one(label, spec, role, a, cfg):
     kind = spec["kind"]
     if kind == "bot":
         fd, body = tempfile.mkstemp(prefix="handoff-", suffix=".md")
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
             f.write("（如果你是在额度恢复后才看到这条：先查 worklog 和任务卡状态，已由代班完成就只确认、不重做。）\n\n")
             if a.get("worktree"):
                 f.write(f"指定工作区（worktree）：{a['worktree']}。只在这里干活，不要在项目主目录里改。"
@@ -294,8 +459,11 @@ def try_one(label, spec, role, a, cfg):
             log(f"skip {label} (no Orca session)")
             return "fail", "skip: no Orca session (worker-start needs a coordinator)", ""
         spec_file = role_spec_file(role, a["spec"]) if role else a["spec"]
+        model, effort = spec["model"], spec.get("effort")
+        if spec["agent"] == "antigravity" and (m := re.match(r"(.+)-(low|medium|high)$", model)):
+            model, effort = m[1], effort or m[2]  # Orca 的型号名不带强度，要分开给
         cmd = ["orca", "orchestration", "worker-start", "--environment", "local",
-               "--spec-file", spec_file, "--agent", spec["agent"], "--model", spec["model"], "--json"]
+               "--spec-file", spec_file, "--agent", spec["agent"], "--model", model, *(["--effort", effort] if effort else []), "--json"]
         wt = a.get("worktree") or "current"
         cmd += ["--worktree", wt]
         if wt.startswith("new-") and a.get("name"):
@@ -317,7 +485,7 @@ def try_one(label, spec, role, a, cfg):
         wt = a.get("worktree")
         cwd = wt if wt and os.path.isabs(wt) else TEAM
         rc, out, err = sh([spec.get("bin") or OPENCODE_BIN, "run", "--standalone",
-                           "-m", spec["model"], body], timeout=1800, cwd=cwd, env=env)
+                           "-m", spec["model"] + (f"#{spec['effort']}" if spec.get("effort") else ""), *([] if PIPED else [body])], timeout=1800, cwd=cwd, env=env, feed=body if PIPED else None)
     else:
         return "fail", f"unknown kind {kind}", ""
     text = out + err
@@ -342,7 +510,7 @@ def try_one(label, spec, role, a, cfg):
     if verdict == "ok":
         log(f"ok {label} role={role}")
         if kind in ("hermes", "opencode") and a.get("out"):
-            with open(a["out"], "w", encoding="utf-8") as f:
+            with open(a["out"], "w", encoding="utf-8", newline="\n") as f:
                 f.write(out)  # the answer only: stderr carries the banner / Session trailer
         return "ok", text, ""
     if verdict == "steps":
@@ -381,7 +549,7 @@ def main(argv):
                 left = (st[pool]["until"] - time.time()) / 3600
                 print(f"{pool:20s} 用尽，约 {left:.1f}h 后恢复（{st[pool].get('reason','')}）")
             else:
-                print(f"{pool:20s} 可用")
+                print(f"{pool:20s} " + ("账号额度用完" if pool in spent() else "可用"))
         return 0
     if cmd == "mark":
         hours = float(rest[rest.index("--hours") + 1]) if "--hours" in rest else None
@@ -414,7 +582,7 @@ def main(argv):
             card_py = os.path.join(os.path.dirname(os.path.realpath(__file__)), "card.py")
             return subprocess.call([sys.executable, card_py, "start", card])
         if card and role == "找茬姬":
-            print(f"{card} 由 card 流程自动审查，不用另派。进度：~/.orca/team/bin/card show {card}")
+            print(f"{card} 由 card 流程自动审查，不用另派。进度：" + cmds(f"~/.orca/team/bin/card show {card}"))
             return 0
         st = load_state()
         for label, spec in candidates(cfg, role, use_bot=not a.get("no_bot"), level=a.get("level")):

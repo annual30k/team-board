@@ -1,5 +1,5 @@
 /* 换电脑：旧电脑导出，新电脑照步骤装。 */
-const copy = (text, label = '复制命令') => btn('small', label, async (e) => { try { await navigator.clipboard.writeText(text); toast('已复制') } catch { getSelection().selectAllChildren(e.target.closest('li').querySelector('code') ?? e.target); toast('没能自动复制，已选中，按 ⌘C', true) } })
+const copy = (text, label = '复制命令') => btn('small', label, async (e) => { try { await navigator.clipboard.writeText(text); toast('已复制') } catch { getSelection().selectAllChildren(e.target.closest('li').querySelector('code') ?? e.target); toast(`没能自动复制，已选中，按 ${/Win/.test(navigator.userAgent) ? 'Ctrl+C' : '⌘C'}`, true) } })
 
 async function loadSetup() {
   if (ui.board?.setup.mode !== 'new') { ui.setup = null; return }
@@ -29,18 +29,19 @@ function setupView(b) {
       step(2, miss.length ? `建 ${s.bots.length} 个 bot，还差 ${miss.length} 个` : `${s.bots.length} 个 bot 都在`, ok[2], [
         h('div', 'pick setup-bots', s.bots.map((x) => h('div', x.ok ? 'has' : '', badge(b.bots.find((y) => y.name === x.name) ?? x, 'face'), h('span', '', x.name)))),
         miss.length > 0 && (alex ? [h('p', 'soft', '先自己建第一个：在 Orca 里新建 bot，类型选 Claude，名字填 Alex管家。'), h('div', 'row', copy('Alex管家', '复制名字'))]
-          : [h('p', 'soft', '剩下的交给 Alex管家。它会在聊天里给每个 bot 出一张卡片，你点同意就行。'), h('div', 'row', btn('main', ui.askedBots ? '再叫它一次' : '让 Alex管家 去建', async (e) => { e.target.disabled = true; try { await ask('setup.bots'); ui.askedBots = true; toast('已经告诉 Alex管家，去它的聊天里点同意') } catch (x) { toast(x.message, true) } draw(true) }, 'askbots'))])]),
+          : [h('p', 'soft', '剩下的交给 Alex管家。它会在聊天里给每个 bot 出一张卡片，你点同意就行。'), h('div', 'row', btn('main', ui.askedBots ? '再叫它一次' : '让 Alex管家 去建', askBots, 'askbots'))])]),
       step(3, going ? '正在安装' : '安装', false, [h('p', 'soft', going ? '大约半分钟，可以先去忙别的。' : '装上每个 bot 的分工、开发流程和工作日早报。会覆盖同名 bot 的设定，旧的会先备份。'),
         job?.state === 'failed' && h('p', 'note t-red', job.error), h('div', 'row', btn('main', going ? '正在安装' : job?.state === 'failed' ? '再试一次' : '安装', runSetup, 'install', { disabled: going || now < 3 || !!s.orca }))])),
     h('p', 'soft pad', '这里没有任何项目。装好后，跟 Alex管家 说要改哪个文件夹里的项目就行。')
   ].filter(Boolean)
 }
 
+const askBots = async (e) => { e.target.disabled = true; try { await ask('setup.bots'); ui.askedBots = true; toast('已经告诉 Alex管家，去它的聊天里点同意') } catch (x) { toast(x.message, true) } draw(true) }
 /** 首页的更新提示。 */
-const updateNote = (b) => { const j = b.setup.job; return b.setup.mode === 'update' || (j?.state === 'running') ? h('div', 'try', h('div', '', h('b', '', j?.state === 'running' ? '正在更新工作流' : '工作流有新版'), h('p', 'soft', j?.state === 'failed' ? `上次没成功：${j.error}` : `${b.setup.kit} 导出的`)),
-  h('div', 'row', btn('main', '更新', () => sheet({ title: '更新工作流？', action: '更新', body: h('p', 'soft', '流程和 8 个 bot 的设定换成新版，在这台电脑上改过的设定会先备份。项目、记忆、任务、你选的备用模型和改过的流程分工都不动。'), run: runSetup }), 'update', { disabled: j?.state === 'running' }))) : null }
+const updateNote = (b) => { const j = b.setup.job; return b.setup.mode === 'update' || (j?.state === 'running') ? h('div', 'try', h('div', '', h('b', '', j?.state === 'running' ? '正在更新工作流' : '工作流有新版'), h('p', 'soft', j?.state === 'failed' ? `上次没成功：${j.error}${j.miss?.length ? '。先让 Alex管家 去建，你点完同意再更新' : ''}` : `${b.setup.kit} 导出的`)),
+  h('div', 'row', j?.state === 'failed' && j.miss?.length > 0 && btn('', ui.askedBots ? '再叫它一次' : '让 Alex管家 去建', askBots, 'askbots'), btn('main', '更新', () => sheet({ title: '更新工作流？', action: '更新', body: h('p', 'soft', '流程和各个 bot 的设定换成新版，在这台电脑上改过的设定会先备份。项目、记忆、任务、你选的备用模型和改过的流程分工都不动。'), run: runSetup }), 'update', { disabled: j?.state === 'running' }))) : null }
 
-const exported = (r) => toast(`已放到“下载”文件夹，${r.mb} MB${r.lost?.length ? `。这几条分工没带上，对方没有这些 bot：${r.lost.join('、')}` : ''}`)
+const exported = (r) => toast(`已放到“下载”文件夹，${r.mb} MB${r.lost?.length ? `。这几条分工没带上，因为 bot 还没加入团队：${r.lost.join('、')}` : ''}`)
 /** 按钮写“正在……”靠记下来的状态，中途有新数据也不会变回去。 */
 const working = (key) => { ui.busy = key; draw(true) }
 async function doExport() {
@@ -53,7 +54,7 @@ async function doExport() {
     setTimeout(() => sheet({ title: '里面还有项目内容，先没导出', body: [h('p', 'soft', r.droppable ? '下面几行写到了项目。只在导出的那份里去掉那几句，这台电脑上的不变。' : '有几处在脚本或资料里，不能直接去掉，要先改好再导出。'), lines], ...go }))
   } catch (e) { toast(e.message, true) } finally { working(null) }
 }
-const exportBox = () => h('div', 'try move', h('div', '', h('b', '', '搬到另一台电脑'), h('p', 'soft', '导出流程、流程分工和这个面板。不带项目、记忆和账号。')), h('div', 'row', btn('main', ui.busy === 'export' ? '正在导出' : '导出', doExport, 'export', { disabled: ui.busy === 'export' })))
+const exportBox = () => h('div', 'try move', h('div', '', h('b', '', '搬到另一台电脑'), h('p', 'soft', '导出流程、流程分工、团队里的 bot 和这个面板。不带项目、记忆和账号。')), h('div', 'row', btn('main', ui.busy === 'export' ? '正在导出' : '导出', doExport, 'export', { disabled: ui.busy === 'export' })))
 
 const WHY = { mine: '找到的这份就是这台电脑导出的，不用导入。要拿到另一台电脑上导入。', old: '找到的这份比现在用的旧。请在旧电脑重新导出一份。', same: '找到的这份和现在用的一样，不用导入。' }
 async function doImport() {
@@ -67,7 +68,7 @@ async function doImport() {
     sheet({
       title: fresh ? '导入这份工作流？' : '导入并更新工作流？', action: fresh ? '导入' : '导入并更新',
       body: [h('p', 'strong', x.file), h('p', 'soft', `${x.version} 导出。只导入你自己导出的文件，里面的脚本会在这台电脑上运行。`),
-        h('p', 'soft', fresh ? '导入后，照页面上的步骤装好。' : '流程和 8 个 bot 的设定换成这份，在这台电脑上改过的设定会先备份。项目、记忆、任务、你选的备用模型和改过的流程分工都不动。'),
+        h('p', 'soft', fresh ? '导入后，照页面上的步骤装好。' : '流程和各个 bot 的设定换成这份，在这台电脑上改过的设定会先备份。项目、记忆、任务、你选的备用模型和改过的流程分工都不动。'),
         x.panel && h('p', 'soft', '面板也有新版。导入只更新工作流，面板要另外重新装一次。')],
       run: async () => { await ask('setup.import', { file: x.file }); if (fresh) { toast('已导入'); await refresh() } else await runSetup() }
     })

@@ -54,6 +54,9 @@ function badge(p, size = '') {
   return n
 }
 
+/** 还没读到时的占位：灰色的行，看得出在加载。 */
+const waitRows = (n = 3) => h('div', 'list wait', Array.from({ length: n }, () => h('div', '', h('i'), h('span', '', h('i'), h('i')))))
+
 let toastTimer
 function toast(text, bad) {
   $('toast').className = `show${bad ? ' bad' : ''}`; $('toast').textContent = text
@@ -61,7 +64,8 @@ function toast(text, bad) {
 }
 
 /** 确认弹层。field 有值时带输入框；run 失败时留在弹层里，输入的内容不丢。 */
-function sheet({ title, body, field, draft, required, action, danger, yours, keep, run }) {
+/** 点框外就关。keep 的弹框改过东西以后不关，免得误点丢了，只提醒一句。loading 是先弹出来，内容还在读。 */
+function sheet({ title, body, field, draft, required, action, danger, yours, keep, loading, run }) {
   const d = $('sheet'), t = h('h2', '', title); t.id = 'sheet-title'
   const input = field ? h('textarea') : null, err = h('p', 'err'); err.hidden = true
   if (input) { input.rows = 4; input.value = draft ?? ''; input.placeholder = field; input.setAttribute('aria-label', field) }
@@ -73,7 +77,17 @@ function sheet({ title, body, field, draft, required, action, danger, yours, kee
   })
   if (input) input.onkeydown = (e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && !e.isComposing) go.click() }
   d.replaceChildren(t, ...[body].flat(9).filter(Boolean), ...(input ? [input] : []), err, h('div', 'row', btn('', '返回', () => d.close()), go))
-  d.onclick = (e) => { if (e.target === d && !keep && !input?.value) d.close() }
-  d.showModal(); (input ?? go).focus()
+  go.disabled = !!loading
+  let dirty = false, down = false
+  const outside = (e) => { const r = d.getBoundingClientRect(); return e.target === d && (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) }
+  d.oninput = d.onchange = () => { dirty = true }
+  d.onpointerdown = (e) => { down = outside(e) } // 在框里按下、拖到框外松手的，不算点框外
+  d.onclick = (e) => {
+    if (e.target.closest('button') && !e.target.closest('dialog > .row')) dirty = true
+    if (!down || !outside(e) || (go.disabled && !loading)) return
+    if (keep && dirty) { err.textContent = `改动还没保存。要保存点“${action}”，不要了点“返回”。`; err.hidden = false } else if (!input?.value) d.close()
+  }
+  if (!d.open) d.showModal()
+  ;(loading ? d.querySelector('.row button') : input ?? go).focus()
 }
 const ask = (name, input) => orca.plugin.request(name, input, { timeoutMs: name === 'preview.start' ? 60000 : 30000 })
