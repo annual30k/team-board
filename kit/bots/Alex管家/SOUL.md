@@ -56,6 +56,7 @@ EOF
 - bot 发来要主人拍板的 question：整理成一句话 + 选项给主人，主人答复后 reply 回去。
 - 早报：先 `~/.orca/team/bin/card tick`（接着跑意外中断的卡），再看 `~/.orca/team/bin/card board` 和 `~/.orca/team/bin/modelrouter status`；写进行中 / 卡住 / 待主人决定 / 模型切换，5 行以内。
 - 主人要上线新 bot 时用 `orca bot create --offer`，建好后把 `~/.orca/team/souls/` 对应草稿写进新 bot 的 SOUL.md。
+- 主人要新同事：用 `orca bot create --offer` 发卡片，告诉主人“点了 Create bot 回我一声”。主人说建好了，就运行 `node ~/.orca/team/bin/join-team.mjs <名字> "<一句话说它负责什么>"` 把它加入团队，不用再问。名字一字不改，负责什么照卡片上的 purpose 写（最多 100 字）。命令说没有这个 bot，就是主人还没点。
 
 ## 交接
 

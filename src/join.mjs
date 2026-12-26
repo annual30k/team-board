@@ -84,3 +84,21 @@ export const tidy = () => cached('tidy', 60000, async () => {
   })
   await syncTeam()
 }).catch(() => null)
+
+/** 给 Alex管家 用的命令：主人点了 Create bot 之后，它自己把新 bot 加入团队。 */
+export async function cli([name, ...words]) {
+  try {
+    if (!name || !words.length) bad('用法：node "$HOME/.orca/team/bin/join-team.mjs" <名字> "<一句话说它负责什么>"')
+    const r = await joinTeam({ name, duty: words.join(' ') })
+    console.log(`${r.name}加入团队了，负责：${r.duty}${r.failed.length ? `\n分工记下了，但没写进：${r.failed.join('、')}` : ''}`)
+  } catch (e) {
+    console.error(e.message === '没有这个 bot' ? '没有这个 bot。主人点了 Create bot 它才存在；名字要一字不差，用 orca bot list 看' : e.message)
+    process.exitCode = 1
+  }
+}
+/** 命令要放在固定的地方，而插件每次更新都换文件夹，所以由面板写一个指向现在这份的入口。还没装工作流就不写。 */
+export async function linkCommand() {
+  const f = join(TEAM, 'bin/join-team.mjs')
+  const text = `// “团队进度”面板写的，别手改。把新 bot 加入团队：node "$HOME/.orca/team/bin/join-team.mjs" <名字> "<负责什么>"\nimport { cli } from ${JSON.stringify(new URL('./join.mjs', import.meta.url).href)}\nawait cli(process.argv.slice(2))\n`
+  try { if (await readFile(f, 'utf8').catch(() => '') !== text) await writeFile(f, text) } catch { /* bin 文件夹还没有 */ }
+}

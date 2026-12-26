@@ -39,10 +39,11 @@ def downloads():
 
 # bot 设定里的命令：Windows 没有 card 这个快捷方式，换成在 Git Bash 和 PowerShell 里都能跑的写法；导出时再换回来
 NOTE = "\n\n这台电脑是 Windows：命令优先在 Git Bash 里运行。`<<'EOF'` 这种写法在 PowerShell 里不能用，要先把内容存成 UTF-8 文件，再用 `--body-file 文件`。\n"
+JOIN = "~/.orca/team/bin/join-team.mjs"; JOIN_WIN = '"$HOME/.orca/team/bin/join-team.mjs"'  # PowerShell 不替 node 展开 ~
 def here(t, note=True):
     if not WIN: return t
     py = "py" if shutil.which("py") else "python"
-    n = re.sub(r"~/\.orca/team/bin/(card|modelrouter)(?![\w.-])", lambda m: f'{py} "$HOME/.orca/team/bin/{m[1]}.py"', t)
+    n = re.sub(r"~/\.orca/team/bin/(card|modelrouter)(?![\w.-])", lambda m: f'{py} "$HOME/.orca/team/bin/{m[1]}.py"', t).replace(JOIN, JOIN_WIN)
     return n.rstrip("\n") + NOTE if note and n != t else n
 def common(t):
-    return re.sub(r'\b(?:py|python) "\$HOME/\.orca/team/bin/(card|modelrouter)\.py"', r"~/.orca/team/bin/\1", t.replace(NOTE, "\n"))
+    return re.sub(r'\b(?:py|python) "\$HOME/\.orca/team/bin/(card|modelrouter)\.py"', r"~/.orca/team/bin/\1", t.replace(NOTE, "\n").replace(JOIN_WIN, JOIN))

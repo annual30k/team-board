@@ -59,6 +59,8 @@ plan = json.load(open(d + "/plan")); q = plan.get(name) or []
 act = q.pop(0) if q else plan.get(name + "*", "fail-tool")
 json.dump(plan, open(d + "/plan", "w")); lock.close()
 sid = next((args[args.index(f) + 1] for f in ("-s", "--conversation", "--resume") if f in args), f"ses-{name}-{time.time()}")
+if name == "agy":  # 真的 Antigravity 报的是整个会话的累计
+    open(d + "/agy-" + sid, "a").write("x"); seen = 5 * os.path.getsize(d + "/agy-" + sid)
 def out(text, err=None):
     if name == "opencode":
         if err: print(json.dumps({"type": "error", "sessionID": sid, "error": {"message": err}})); sys.exit(1)
@@ -67,10 +69,15 @@ def out(text, err=None):
     elif name == "claude":
         print(json.dumps({"result": err or text, "is_error": bool(err), "session_id": sid, "usage": {"input_tokens": 5}})); sys.exit(1 if err else 0)
     else:
-        r = {"response": err or text, "status": "ERROR" if err else "SUCCESS", "conversation_id": sid, "usage": {"input_tokens": 5}}
+        r = {"response": err or text, "status": "ERROR" if err else "SUCCESS", "conversation_id": sid, "usage": {"input_tokens": seen}}
         print(json.dumps({"event": "result", "result": r} if "stream-json" in args else r)); sys.exit(1 if err else 0)
 for a in act.split("+"):
     if a == "good": open("a.txt", "w").write("good\n")
+    elif a == "ui":
+        open("a.txt", "w").write("good\n"); open("web/a.vue", "a").write('<i class="old today" />\n'); open("web/e2e/a.spec.ts", "a").write("test('新的', async () => {\n  go()\n})\n")
+    elif a == "grow": open("web/a.vue", "a").write("".join(f"<p>{i}</p>\n" for i in range(90)))
+    elif a == "js": open("src/x.js", "a").write("2\n")
+    elif a == "back2": open("b.txt", "w").write("base\n")
     elif a == "good2": open("b.txt", "w").write("good\n")
     elif a == "bad": open("a.txt", "a").write("bad\n")
     elif a == "extra": open("other.txt", "w").write("x\n")
@@ -78,11 +85,13 @@ for a in act.split("+"):
     elif a == "sleep": time.sleep(60)
     elif a == "slow": time.sleep(3)
     elif a == "denied":  # 后台没人点允许：整轮停下，什么都不交
-        r = {"response": "", "status": "SUCCESS", "conversation_id": sid, "usage": {"input_tokens": 5}, "denied_actions": [{"action": "command"}]}
+        r = {"response": "", "status": "SUCCESS", "conversation_id": sid, "usage": {"input_tokens": seen}, "denied_actions": [{"action": "command"}]}
         print(json.dumps({"event": "result", "result": r} if "stream-json" in args else r)); sys.exit()
     elif a == "pass": out("额度字样不该误标\nVERDICT: PASS"); sys.exit()
+    elif a == "tips": out("没有必须修的问题\n小建议：\n- a.txt:1 提示不准\nVERDICT: PASS"); sys.exit()
     elif a == "reject": out("a.txt:1 有 bug\nVERDICT: FAIL"); sys.exit()
     elif a == "rejectother": out("a.txt:1 有 bug，要连" + os.getcwd() + "/other.txt:1 一起改\nVERDICT: FAIL"); sys.exit()
+    elif a == "rejectlist": out("1. other.txt:1 用到它，没问题\n\n**必须修：**\n- a.txt:1 有 bug\n\nVERDICT: FAIL"); sys.exit()
     elif a.startswith("scope"):
         out("好的\n" + json.dumps({"title": "改 a", "files": ["a.txt"], "check": [] if a == "scopebad" else ["grep -q good a.txt"], "level": "低", "ui": "", "big": a == "scopebig", "why": "简单"}, ensure_ascii=False)); sys.exit()
     elif a == "mute": out("我觉得还行"); sys.exit()
@@ -163,6 +172,11 @@ class Box:
     def lines(self, name):
         try: return [json.loads(x) for x in open(f"{self.d}/{name}")]
         except FileNotFoundError: return []
+
+    def judge(self, verdict, text="结论：通过，看到了", cmd="design", cid="D-20260101-01", ok=True, turn=None):
+        """像 bot 那样：先写结论文件，再原样运行消息里的命令。"""
+        s = self.st(cid); f = s["chat_note"]; open(f, "w", encoding="utf-8").write(text)
+        return self.card(cmd, cid, verdict, *(["--note-file", f] if verdict == "fail" else []), "--round", str(turn or s["round"]), ok=ok)
 
     def models(self): return [c["tool"] for c in self.lines("calls") if c["tool"] != "orca"]
 
@@ -300,16 +314,16 @@ def t_discard():
 def t_ui_flow():
     b = Box({"opencode*": "good", "agy*": "pass"}); b.new("--ui", "有（/logs）"); s = b.wait("设计审查")
     assert UI in b.lines("mail")[0]["to"] and len(b.lines("mail")) == 1
-    open(b.d + "/n", "w").write("P1 太挤"); b.card("design", s["id"], "fail", "--note-file", b.d + "/n"); time.sleep(0.5); b.wait("设计审查")
-    assert any("P1 太挤" in str(c["args"]) for c in b.lines("calls")); b.card("design", s["id"], "pass"); b.wait("待批准")
+    b.judge("fail", "P1 太挤"); time.sleep(0.5); b.wait("设计审查")
+    assert any("P1 太挤" in str(c["args"]) for c in b.lines("calls")); b.judge("pass"); b.wait("待批准")
 
 def t_ui_recheck_is_small():
     b = Box({"opencode": ["good", "good+good2", "good"], "agy*": "pass"}); b.new("--ui", "有（/logs）", files="a.txt,b.txt"); s = b.wait("设计审查"); n = b.d + "/n"
     first = b.lines("mail")[0]["body"]; assert "这是复查" not in first
-    open(n, "w").write("P1 太挤"); b.card("design", s["id"], "fail", "--note-file", n); time.sleep(0.5); s = b.wait("设计审查")
+    b.judge("fail", "P1 太挤"); time.sleep(0.5); s = b.wait("设计审查")
     m = b.lines("mail")[-1]["body"]; kept = f"{b.team}/tasks/{s['id']}-design-last.md"
     assert "这是复查" in m and kept in m and s["looked"]["sha"][:12] in m and "- b.txt" in m and "- a.txt" not in m and open(kept).read() == "P1 太挤"
-    assert f"design {s['id']} pass" in m and "报告：" in m  # 复查也要能交结论
+    assert f"design {s['id']} pass --round 2" in m and "报告：" in m  # 复查也要能交结论
     # 对不上提交记录：按首次审，不能漏看
     s["looked"]["sha"] = "0" * 40; sys.path.insert(0, BIN); import card; assert card.look_again(s) == "" and card.look_again({}) == ""
     # 通过以后又改了代码：只看这次改动
@@ -538,11 +552,11 @@ def t_flow_extra_in_chat():
     b = Box({"opencode*": "good", "agy*": "pass"})
     set_flow(b, extra=[{"step": "测试", "where": "聊天", "bot": "b5", "name": "测试员", "ask": "真机点一遍"}])
     b.new("--ui", "有（/logs）"); s = b.wait("设计审查"); assert s["step"] == "审外观" and UI in b.lines("mail")[0]["to"]
-    b.card("design", s["id"], "pass"); s = b.st(); m = b.lines("mail")
+    b.judge("pass"); s = b.st(); m = b.lines("mail")
     assert s["status"] == "设计审查" and s["step"] == "测试" and "b5" in m[1]["to"] and "真机点一遍" in m[1]["body"] and "等 测试员" in b.card("board")
-    b.card("check", s["id"], "fail", ok=False); open(b.d + "/n", "w").write("点不动"); b.card("check", s["id"], "fail", "--note-file", b.d + "/n")
+    b.card("check", s["id"], "fail", ok=False); b.judge("fail", "点不动", "check")
     time.sleep(0.5); s = b.wait("设计审查"); assert s["step"] == "审外观" and "点不动" in str(b.lines("calls"))
-    b.card("design", s["id"], "pass"); b.card("check", s["id"], "pass"); s = b.wait("待批准"); assert s["extras"]["测试"]["verdict"] == "PASS"
+    b.judge("pass"); b.judge("pass", cmd="check"); s = b.wait("待批准"); assert s["extras"]["测试"]["verdict"] == "PASS"
 
 def t_flow_frozen_and_broken():
     b = Box({"opencode*": "slow+good", "agy*": "pass"}); b.new(); b.wait("开发中")
@@ -647,6 +661,276 @@ def t_card_scope_follows_panel():
     b = Box({"agy": ["scope", "bad", "good"], "opencode": ["pass"]}); set_bots(b, (QZG, "全栈哥", "gemini-helium", "high"), ("{{BOT:找茬姬}}", "找茬姬", DS, "high")); cid = ask_card(b); st = b.wait("待批准", cid=cid)
     a = [x["args"] for x in b.lines("calls") if x["tool"] == "agy"]; assert len(a) == 3 and all("--conversation" in x for x in a[1:]) and all(x[x.index("--effort") + 1] == "high" for x in a), a
     assert st["dev"]["label"] == "gemini-helium-high" and b.models()[-1] == "opencode", st["dev"]
+
+def t_agy_usage_not_counted_twice():
+    b = Box({"agy": ["scope", "bad", "denied", "good"], "opencode": ["pass"]}); set_bots(b, (QZG, "全栈哥", "gemini-helium", "medium"), ("{{BOT:找茬姬}}", "找茬姬", DS, "high"))
+    cid = ask_card(b); s = b.wait("待批准", cid=cid)
+    assert [(u["phase"], u["in"]) for u in s["usage"]] == [("定范围", 5), ("开发", 5), ("修复", 10), ("审查", 100)], s["usage"]  # 修复这步被拦了一次，自己接着做，算两次调用
+    sys.path.insert(0, BIN); import card
+    st = {}; one = {"in": 7, "cached": 2, "out": 1}
+    assert card.this_time(st, "a", one) == one and card.this_time(st, "a", {"in": 9, "cached": 9, "out": 1}) == {"in": 2, "cached": 7, "out": 0}
+    assert card.this_time(st, "b", one) == one and card.this_time(st, "a", {"in": 3, "cached": 1, "out": 1}) == {"in": 3, "cached": 1, "out": 1}
+
+def t_review_gets_context():
+    b = Box({"opencode*": "good", "agy*": "pass"}); rows = "\n".join(f"line{i}" for i in range(80))
+    b.sh(f"mkdir -p src/tests && printf '%s\n' '{rows}' > src/m.py && cp src/m.py src/tests/m.py && git add . && git commit -qm x && git branch -f develop")
+    sys.path.insert(0, BIN); import card
+    base = b.sh("git rev-parse HEAD"); b.sh("sed -i.bak s/line40/new40/ src/m.py src/tests/m.py && rm -f src/*.bak src/tests/*.bak && git commit -qam y")
+    d = card.wide_diff(b.repo, base); code, test = d.split("diff --git a/src/tests/m.py")
+    assert "new40" in code and " line12\n" in code and " line5\n" not in code and "new40" in test and " line37\n" in test and " line30\n" not in test, d
+    old, card.WIDE_CAP = card.WIDE_CAP, 100; short = card.wide_diff(b.repo, base); card.WIDE_CAP = old; assert " line12\n" not in short and short.count("new40") == 2
+    b.new(); b.wait("待批准"); p = next(str(x["args"]) for x in b.lines("calls") if x["tool"] == "agy"); assert "同一步里一次读齐" in p and "+good" in p
+
+def t_review_gets_related_code():
+    b = Box({}); b.sh("mkdir -p src test")
+    w = lambda f, s: open(b.repo + "/" + f, "w").write(s)
+    pad = "\n".join(f"// {i}" for i in range(60))
+    w("src/time.ts", "/** 说明 */\nexport function addMin(a: number) {\n  return a + LIMIT_MIN;\n}\nexport const LIMIT_MIN = 5;\n")
+    w("src/rule.ts", f"export function latest(a: number) {{\n  return addMin(a);\n}}\n{pad}\nexport function other(a: number) {{\n  return latest(a) > 3;\n}}\n")
+    w("test/rule.spec.ts", "latest(1);\n"); b.sh("git add . && git commit -qm x"); base = b.sh("git rev-parse HEAD")
+    w("src/rule.ts", open(b.repo + "/src/rule.ts").read().replace("return addMin(a)", "return Math.max(addMin(a), 9)")); b.sh("git commit -qam y")
+    sys.path.insert(0, BIN); import card
+    r = card.related(b.repo, base); assert "用到 latest： src/rule.ts" in r and "return latest(a) > 3" in r and "addMin 的写法： src/time.ts:1" in r and "说明" in r and "spec" not in r, r
+    old, card.RELATED_CAP = card.RELATED_CAP, 10; assert card.related(b.repo, base) == ""; card.RELATED_CAP = old
+    w("a.txt", "z"); b.sh("git commit -qam z"); assert card.related(b.repo, "HEAD~1") == ""  # 不是代码就不附
+
+def t_review_checklist_is_not_permission():
+    b = Box({"opencode": ["good", "extra+good", "unextra+good"], "agy": ["rejectlist", "pass"]}); b.new(); s = b.wait("待批准")
+    t = str(s["history"]); assert "改了任务卡没列的文件" in t and "用到它，没问题" not in t and "a.txt:1 有 bug" in t and "other.txt" not in str(s.get("files")), t
+    sys.path.insert(0, BIN); import card
+    assert card.only_must_fix("x\n必须修：a.txt:1 坏了\nVERDICT: FAIL").startswith("a.txt:1") and card.only_must_fix("x\n必须修：\nVERDICT: FAIL").startswith("x") and card.only_must_fix("a 坏了\nVERDICT: FAIL").startswith("a 坏了")
+
+# 假的 Playwright：真的加载拍照脚本，只是浏览器和画面是假的
+FAKE_PW = """class Frame { constructor(p) { this.p = p } page() { return this.p } async fill() { this.p.s = 'b' } async click() { this.p.s = 'a' } }
+class Page { constructor() { this.s = 'a'; this.f = new Frame(this) } mainFrame() { return this.f } isClosed() { return false } url() { return 'http://x' }
+  async evaluate(f, sel) { const on = this.s === 'b'; return { url: '/board', width: W, hits: on ? ['「' + sel.join() + '」90×36'] : [], bad: on ? ['页面横向超出 9px'] : [], near: on ? { x: 0 } : null, at: [1, 1], kit: ['「保存」60×44'], words: [this.s], inks: { '#111 在 #fff 上': { ratio: 4.6, eg: '「字」16px' } } } }
+  async screenshot(o) { return Buffer.from(this.s + (o.clip ? 'near' : '')) } get mouse() { return { move: async () => {} } } async waitForTimeout() {} locator() { return { first: () => ({ isVisible: async () => false }) } } }
+class Context { constructor() { this.a = [] } async newPage() { const p = new Page(); this.a.push(p); return p } pages() { return this.a } async close() {} }
+class Browser { async newContext(o) { W = (o.viewport || {}).width || 1440; return new Context() } }
+class Type { async launch() { return new Browser() } }
+let W = 0; exports.chromium = new Type()
+"""
+FAKE_CLI = """const pw = require('playwright-core'), fs = require('fs')
+;(async () => { fs.appendFileSync(process.env.FAKE_DIR + '/pw.calls', process.argv.slice(2).join(' ') + '\\n')
+  const c = await (await pw.chromium.launch()).newContext({ viewport: { width: 390 } }), p = await c.newPage()
+  await p.mainFrame().fill('日期'); await p.mainFrame().click('按钮'); await c.close(); process.exit(+(process.env.PW_RC || 0)) })()
+"""
+
+def shot_box(act="ui", **env):
+    b = Box({"opencode*": act, "agy*": "pass"}, **env); w = b.repo + "/web/"
+    for f, t in (("e2e/a.spec.ts", "test('旧的', async () => {\n  old()\n})\n"), ("playwright.config.ts", ""), ("a.vue", "<i class=\"old\" />\n"), ("node_modules/@playwright/test/cli.js", FAKE_CLI), ("node_modules/playwright-core/index.js", FAKE_PW)):
+        os.makedirs(os.path.dirname(w + f), exist_ok=True); open(w + f, "w", encoding="utf-8").write(t)
+    open(b.repo + "/.gitignore", "w").write("node_modules\n"); b.sh("git add . && git commit -qm web && git branch -f develop")
+    return b
+
+def shot_card(b):
+    b.new("--ui", "看板", "--setup", f"mkdir -p web/node_modules && cp -R {b.repo}/web/node_modules/. web/node_modules/", files="a.txt,web/")
+    return b.wait("设计审查")
+
+def t_auto_shots_for_small_ui():
+    b = shot_box(); s = shot_card(b); msg = b.lines("mail")[0]["body"]; ran = open(b.d + "/pw.calls").read()
+    for x in ("这是小改动", "流程已经拍好真页面的图", "e2e/a.spec.ts:4", "「today」90×36", "⚠️ 页面横向超出 9px", "完全一样", "shot D-20260101-01 --width"): assert x in msg, (x, msg[-2500:])
+    assert "各截一张" not in msg and "e2e/a.spec.ts:4" in ran and "e2e/a.spec.ts:1" not in ran
+    d = b.team + "/tasks/D-20260101-01-design-shots"; assert sorted(os.listdir(d)) == ["1-390宽.png", "2-390宽-放大.png", "2-390宽.png"], os.listdir(d)
+    assert not b.sh(f"git -C {s['worktree']} status --porcelain") and "doing" not in s and "截图已拍好" in str(s["history"])
+    open(d + "/她自己存的.png", "w").write("x"); out = b.card("shot", "D-20260101-01", "--width", "768"); assert "1-768宽.png" in out and os.path.exists(d + "/她自己存的.png") and os.path.exists(d + "/1-390宽.png") and "2-768宽-鼠标移上.png" in out
+    b.card("shot", "D-20260101-01"); assert os.path.exists(d + "/她自己存的.png")
+
+def t_auto_shots_for_big_ui():
+    b = shot_box(); b.sh("seq 1 90 > web/big.vue && git add . && git commit -qm big && git branch -f develop")
+    s = shot_card(b); wt = s["worktree"]; open(wt + "/web/big.vue", "w").write("\n".join(f"<p>{i}</p>" for i in range(90))); b.sh(f"git -C {wt} commit -qam grow")
+    sys.path.insert(0, BIN); import card
+    st = {**b.st(), "id": "D-20260101-01"}; assert card.small_ui(st, "x") == ""
+    m = card.big_ui(st, "图"); assert "按完整的标准审" in m and "一次读齐" in m and "看图就算看到真页面" in m and "<p>3</p>" in m and "照这个测试" not in m, m
+    m = card.big_ui(st, ""); assert "看图就算" not in m and "照这个测试的写法造数据" in m
+    old, card.BIG_DIFF = card.BIG_DIFF, 50; m = card.big_ui(st, "图"); card.BIG_DIFF = old; assert "<p>3</p>" not in m and "git diff" in m and "web/big.vue" in m
+    out = b.card("shot", "D-20260101-01"); assert "1-390宽.png" in out and "量好的数据，直接用" in out and "4.6 #111 在 #fff 上，如「字」" in out and "「保存」60×44" in out and "/board" in out, out
+    # 从头走一遍：改动大的卡也先拍图再派给 UI姐，资料照读
+    b = shot_box("ui+grow"); s = shot_card(b); m = b.lines("mail")[0]["body"]
+    assert "按完整的标准审" in m and "这是小改动" not in m and "流程已经拍好真页面的图" in m and "量好的数据" in m and "截图已拍好" in str(s["history"]), m[:1500]
+
+def t_big_change_covers_every_file():
+    b = Box({}); sys.path.insert(0, BIN); import card
+    def w(f, s): os.makedirs(os.path.dirname(b.repo + "/" + f), exist_ok=True); open(b.repo + "/" + f, "w").write(s)
+    w("web/playwright.config.ts", ""); w("web/e2e/z.txt", "")
+    w("web/src/main.ts", "import Tag from './components/Tag.vue'\nimport A from './views/index.vue'\n"); w("web/src/b.ts", "import Tag from './components/Tag.vue'\n// index index Tag\n"); w("web/src/components/Tag.vue", "<i />\n"); w("web/src/views/index.vue", "<i />\n")
+    b.sh("git add . && git commit -qm x"); base = b.sh("git rev-parse HEAD")
+    for k in "abc":
+        w(f"web/src/{k}.vue", "".join(f'<i class="{k}{i}x" :class="late(part) ? 1 : 2" />\n' for i in range(9))); w(f"web/e2e/{k}.spec.ts", "".join(f"test('{k}{i}', async () => {{\n}})\n" for i in range(9)))
+    w("web/src/components/Tag.vue", "<b />\n"); w("web/src/views/index.vue", "<b />\n"); b.sh("git add . && git commit -qm y"); st = {"id": "D-20260101-01", "worktree": b.repo, "base_sha": base}
+    c = card.changed_classes(st, 6); assert c == ["a0x", "b0x", "c0x", "a1x", "b1x", "c1x"], c  # 不能全挑自排在最前面的文件
+    o = card.own_tests(st, None, 6)["web"]; assert [x[4] for x in o] == list("abcabc"), o
+    u = card.shared_ui(st); assert "web/src/components/Tag.vue" in u and "web/src/views/index.vue" not in u, u  # 页面不是共用组件
+    m = card.measured([{"width": 390, "kit": [], "inks": {"#fff 在 #fff 上": {"ratio": 1, "eg": "「补录」"}, "#888 在 #fff 上": {"ratio": 3.5, "eg": "「灰」"}}}], [0]); assert "算不准，看图判断：「补录」" in m and "3.5 #888" in m and "1 #fff" not in m, m
+
+def t_pick_shots():
+    sys.path.insert(0, BIN); import card
+    got = [{"width": w, "page": "p", "n": n, "hits": ["x"], "words": ["列表"] + (["报错"] if n == 7 else []) + (["已保存"] if n == 9 else [])} for w in (1280, 390) for n in range(14)]
+    keep = card.pick_shots(got, list(range(28)), 10); assert keep == [0, 7, 9, 13, 14, 21, 23, 27], keep  # 手机不会被电脑挤掉
+    assert card.pick_shots(got, [1, 2], 10) == [1, 2]
+    got[7]["same"] = "x"; assert 7 not in card.pick_shots(got, list(range(28)), 10)
+    assert card.shot_when('click internal:role=listitem >> internal:has-text="A1"i >> internal:role=button[name="保存"i] 之前') == "click「A1 › 保存」之前" and card.shot_when("最后") == "最后"
+
+def t_shots_fall_back():
+    b = shot_box(PW_RC="1"); shot_card(b); assert "有测试没跑完" in b.lines("mail")[0]["body"]
+    b = shot_box(); open(b.repo + "/web/node_modules/@playwright/test/cli.js", "w").write("process.exit(1)"); s = shot_card(b); msg = b.lines("mail")[0]["body"]
+    assert "流程已经拍好" not in msg and "各截一张" in msg and "没拍到截图" in str(s["history"])
+    assert "没拍到" in b.card("shot", "D-20260101-01")
+
+def t_small_ui_review_is_short():
+    b = Box({"opencode*": "good", "agy*": "pass"}); b.new("--ui", "有（/logs）"); s = b.wait("设计审查"); m = b.lines("mail")[0]["body"]
+    assert "这是小改动，省着审" in m and "+good" in m and "design" in m
+    b.judge("fail", "P1 太挤"); time.sleep(0.5)
+    b.wait("设计审查", cid=s["id"]) if b.st()["status"] != "设计审查" else None
+    for _ in range(40):
+        if len(b.lines("mail")) > 1: break
+        time.sleep(0.25)
+    m = b.lines("mail")[1]["body"]; assert "这是复查" in m and "这是小改动" not in m
+    sys.path.insert(0, BIN); import card
+    base = b.sh("git rev-parse HEAD"); st = {"worktree": b.repo, "base_sha": base}
+    b.sh("seq 1 61 > a.txt && git commit -qam big"); assert card.small_ui(st) == ""
+    b.sh("git reset -q --hard " + base + " && mkdir e2e && seq 1 300 > e2e/a.spec.ts && echo x >> a.txt && git add . && git commit -qm t"); m = card.small_ui(st); assert "e2e/a.spec.ts" in m and "300" not in m  # 测试行数不算
+    b.sh("for i in 1 2 3; do echo x > n$i.css; done; git add . && git commit -qm four"); assert card.small_ui(st) == ""
+
+# 假的全量测试：a.txt 没改时“旧毛病”不过；b.txt 被改坏时“别的功能”不过；FLAKY 第一次不过
+SUITE = """const fs = require('fs'), bad = [], n = process.env.FAKE_DIR + '/suite'; fs.appendFileSync(n, 'x')
+if (fs.existsSync('old-bug')) bad.push('登录 › 旧毛病')
+if (fs.readFileSync('b.txt', 'utf8') !== 'base\\n') bad.push('购物车 › 别的功能')
+if (process.env.FLAKY && fs.readFileSync(n, 'utf8').length === 1) bad.push('偶发 › 抖了一下')
+fs.writeFileSync('leftover.txt', 'x'); for (const b of bad) console.log('  ● ' + b + '\\n\\n    期望 1 得到 2\\n'); process.exit(bad.length ? 1 : 0)
+"""
+
+def suite_box(plan, extra="true", **env):
+    b = Box(plan, **env); open(b.repo + "/suite.js", "w").write(SUITE); json.dump({"scripts": {"test": "node suite.js"}}, open(b.repo + "/package.json", "w"))
+    b.sh(extra + " && mkdir -p src && echo 1 > src/x.js && git add . && git commit -qm suite && git branch -f develop"); return b
+
+def t_full_tests_before_merge():
+    full = lambda s: [(x["cmd"], x["ok"]) for x in s["checks"] if x["title"] == "合并前验收"]; js = {"files": "a.txt,b.txt,src/", "check": "grep -q good a.txt"}
+    code = "good+js"
+    # 弄坏了别的功能：退回去修，修好才算过
+    b = suite_box({"opencode": [code + "+good2", code + "+back2"], "agy*": "pass"}); b.new(**js); s = b.wait("待批准"); t = str(b.lines("calls"))
+    assert s["fixes"] == 1 and full(s) == [("npm run test", True)] and "购物车 › 别的功能" in t and "已重跑一次确认" in t and not s["old_fail"], s["history"]
+    assert b.sh(f"git -C {s['worktree']} status --porcelain; git -C {s['worktree']} branch --show-current") == s["branch"]  # 测试留下的东西清掉了，也切回来了
+    # 改动之前就不过的：不拦，告诉主人；同一个基线只对一次
+    b = suite_box({"opencode*": code, "agy*": "pass"}, "touch old-bug"); b.new(**js); s = b.wait("待批准"); m = b.lines("mail")[-1]["body"]
+    assert s["fixes"] == 0 and s["old_fail"] == ["登录 › 旧毛病"] and "要一起告诉主人" in m and "旧毛病" in m and len(open(b.d + "/suite").read()) == 2, m
+    b.new(cid="D-20260101-02", **js); b.wait("待批准", cid="D-20260101-02"); assert len(open(b.d + "/suite").read()) == 3
+    # 偶发：重跑就过，不退回
+    b = suite_box({"opencode*": code, "agy*": "pass"}, FLAKY="1"); b.new(**js); s = b.wait("待批准"); assert s["fixes"] == 0 and full(s) == [("npm run test", True)]
+
+def t_full_tests_picks_package():
+    b = Box({}); w = lambda f, s: (os.makedirs(os.path.dirname(b.repo + "/" + f), exist_ok=True), open(b.repo + "/" + f, "w").write(s)); sys.path.insert(0, BIN); import card
+    pk = lambda **s: json.dumps({"scripts": s})
+    w("pnpm-lock.yaml", ""); w("package.json", pk(test="turbo")); w("web/package.json", pk(**{"test:ui": "playwright test", "test:e2e": "x"})); w("api/package.json", pk(test="jest")); w("api/prisma/schema.prisma", ""); w("old/package.json", pk(test='echo "Error: no test specified" && exit 1')); w("py/pytest.ini", "")
+    b.sh("git add . && git commit -qm a"); st = {"worktree": b.repo, "base_sha": b.sh("git rev-parse HEAD")}; c = {"合并前验收": []}
+    def go(*f):
+        for x in f: w(x, "1")
+        b.sh("git add . && git commit -qm b"); r = card.suites(st, c); b.sh("git reset -q --hard " + st["base_sha"]); return r
+    assert go("web/src/a.vue", "api/src/a.ts") == ["cd api && pnpm exec prisma generate && pnpm run test", "cd web && pnpm run test:ui"] and go("py/a.py") == ["cd py && python3 -m pytest -q"]
+    assert go("old/a.js") == [] and go("api/README.md") == [] and card.suites(st, {"合并前验收": ["自己写的"]}) == ["自己写的"]
+
+def t_failed_names_and_nothing_ran():
+    sys.path.insert(0, BIN); import card
+    assert card.failed_names("  1) [m-390] › e2e/a.spec.ts:9:1 › 登录 › 能进 ─────\n    [m-390] › e2e/a.spec.ts:12:1 › 登录 › 能进 ────") == {"[m-390] › e2e/a.spec.ts › 登录 › 能进"} or card.failed_names("    [m-390] › e2e/a.spec.ts:12:1 › 登录 › 能进 ────") == {"[m-390] › e2e/a.spec.ts › 登录 › 能进"}
+    assert card.failed_names("  ● 甲 › 乙\n  ● Console\nFAILED t.py::x") == {"甲 › 乙", "t.py::x"}
+    for x in ("Tests:       18 skipped, 18 total", "\x1b[1mTests: \x1b[22m      18 skipped, 18 total", "Error: No tests found", "ℹ tests 0\nℹ pass 0", "  0 passing (1ms)", "No test files found, exiting with code 0"): assert card.nothing_ran(x), x
+    for x in ("Tests:       17 skipped, 1 passed, 18 total", "  2 passed (6.8s)", "", "grep 找到了", "ok  \tpkg/a\t0.1s\nok  \tpkg/b\t0.1s [no tests to run]"): assert not card.nothing_ran(x), x
+    b = Box({"opencode*": "good", "agy*": "pass"}); b.new(check="echo 'Tests:       18 skipped, 18 total'"); assert "一条测试都没跑到" in str(b.wait("卡住")["history"])
+
+def t_ports_do_not_clash():
+    sys.path.insert(0, BIN); import card
+    p = [card.card_env({"id": f"D-2026{m}-{n:02d}"})["PW_PORT"] for m in ("1230", "1231") for n in range(1, 60)] + [card.card_env({"id": f"D-202701{d:02d}-{n:02d}"})["PW_PORT"] for d in range(1, 15) for n in range(1, 60)]
+    assert len(set(p)) == len(p) and all(15200 <= int(x) < 17200 for x in p) and card.card_env({"id": "D-20260101-02B"})["PW_PORT"] != card.card_env({"id": "D-20260101-02"})["PW_PORT"]
+
+def t_shared_style_is_told():
+    b = Box({}); w = lambda f, s: (os.makedirs(os.path.dirname(b.repo + "/" + f), exist_ok=True), open(b.repo + "/" + f, "w").write(s)); sys.path.insert(0, BIN); import card
+    w("src/main.ts", "import './styles/base.css'\n"); w("src/calc.ts", "const base = 1\n"); w("src/calc2.ts", "const base = 2\n"); w("src/styles/base.css", ".btn{height:36px}\n"); w("src/Head.vue", "<i />\n"); w("src/One.vue", "import Head from './Head.vue'\n<style scoped>\n.a{}\n</style>\n"); w("src/Two.vue", "import Head from './Head.vue'\n<style>\n.a{}\n</style>\n")
+    b.sh("git add . && git commit -qm a"); base = b.sh("git rev-parse HEAD"); st = {"worktree": b.repo, "base_sha": base, "id": "D-20260101-01"}
+    def go(f, old, new):
+        w(f, open(b.repo + "/" + f).read().replace(old, new)); b.sh("git commit -qam b"); r = list(card.shared_ui(st)), card.small_ui(st); b.sh("git reset -q --hard " + base); return r
+    f, m = go("src/styles/base.css", "36", "60"); assert f == ["src/styles/base.css"] and "全站都会用到" in m and "calc" not in m and "再挑 3 个" in m and "只看改到的这一处" not in m and "--test" in m
+    f, m = go("src/Head.vue", "<i />", "<b />"); assert f == ["src/Head.vue"] and "2 处在用" in m, m
+    f, m = go("src/One.vue", ".a{}", ".a{top:0}"); assert f == [] and "只看改到的这一处" in m
+    assert go("src/Two.vue", ".a{}", ".a{top:0}")[0] == ["src/Two.vue"] and go("src/Two.vue", "import", "import  ")[0] == []  # 没写 scoped 的样式会影响全站
+
+def t_shots_missed_the_change():
+    b = shot_box(); open(b.repo + "/web/node_modules/playwright-core/index.js", "w").write(FAKE_PW.replace("const on = this.s === 'b'", "const on = false")); shot_card(b); m = b.lines("mail")[0]["body"]
+    assert "可能没拍到" in m and "自己打开页面" in m and "各截一张" in m
+    out = b.card("shot", "D-20260101-01", "--test", "web/e2e/a.spec.ts:1"); assert "补拍" in out and open(b.d + "/pw.calls").read().strip().split("\n")[-1].count("e2e/a.spec.ts:1") == 1
+
+def t_cut_off_while_shooting():
+    import signal
+    b = shot_box(); cli = b.repo + "/web/node_modules/@playwright/test/cli.js"; open(cli, "w").write("setTimeout(() => {}, 60000)")
+    b.new("--ui", "看板", "--setup", f"mkdir -p web/node_modules && cp -R {b.repo}/web/node_modules/. web/node_modules/", files="a.txt,web/")
+    for _ in range(300):
+        try: s = b.st()
+        except (OSError, ValueError): s = {}
+        if (s.get("doing") or {}).get("title") == "拍截图": break
+        time.sleep(0.1)
+    assert s["status"] == "审查中"; os.killpg(os.getpgid(s["pid"]), signal.SIGKILL); time.sleep(0.5); f = f"{b.team}/state/cards/{s['id']}.json"
+    back = lambda **k: (lambda p: (p.update(updated=p["updated"] - 100, **k), json.dump(p, open(f, "w"))))(json.load(open(f)))
+    open(s["worktree"] + "/web/node_modules/@playwright/test/cli.js", "w").write(FAKE_CLI); back(); assert "接着跑了 1 张" in b.card("tick"); s = b.wait("设计审查")
+    assert len(b.lines("mail")) == 1 and "流程已经拍好" in b.lines("mail")[0]["body"] and b.models().count("agy") == 1 and "不重复审" in str(s["history"])  # 审过的不再花一次
+    # 状态改了、消息还没发就断：也能接着；已经发出去的不重发
+    back(); assert "接着跑了 0 张" in b.card("tick"); back(history=[x for x in s["history"] if not x[1].startswith("通知 UI")]); assert "接着跑了 1 张" in b.card("tick")
+    for _ in range(100):
+        if len(b.lines("mail")) == 2: break
+        time.sleep(0.1)
+    assert len(b.lines("mail")) == 2 and b.wait("设计审查")
+
+def t_verdict_needs_this_round():
+    b = Box({"opencode*": "good", "agy*": "pass"}); b.new("--ui", "有"); s = b.wait("设计审查"); go = lambda *a: b.card("design", s["id"], *a, ok=False)
+    assert "--round 1" in b.lines("mail")[0]["body"] and "没看到这一轮的结论" in go("pass", "--round", "1") and "--round" in go("pass")
+    assert "写的是打回" in b.judge("pass", "结论：打回\nP1 太挤", ok=False) and b.st()["status"] == "设计审查"
+    b.card("say", s["id"], "再改一下")
+    for _ in range(150):
+        if len(b.lines("mail")) > 1: break
+        time.sleep(0.1)
+    s = b.wait("设计审查"); assert "不是最新一轮" in b.judge("pass", turn=1, ok=False) and b.st()["status"] == "设计审查"
+    old = time.time() - 60; os.utime(s["chat_note"], (old, old)); assert "没看到这一轮" in go("pass", "--round", "2")  # 上一轮留下的文件不算
+    b.judge("pass"); b.wait("待批准")
+
+def t_live_review_follows_panel():
+    b = Box({"opencode": ["pass"], "agy": ["pass"]}); set_bots(b, (QZG, "全栈哥", "gemini-helium", "medium"), ("{{BOT:找茬姬}}", "找茬姬", "oc-deepseek-v4.1-flash", "high"))
+    cid, o = live(b); open(b.st(cid)["worktree"] + "/a.txt", "w").write("good\n"); b.card("done", cid, "--check", "grep -q good a.txt"); b.wait("待批准", cid=cid); assert b.models() == ["opencode"], b.models()
+
+def t_stray_changes():
+    def box(act):
+        b = Box({"opencode*": "good", "agy*": "pass"}); b.sh(f"git init -q --bare {b.d}/r.git && git remote add origin {b.d}/r.git && git push -q origin develop")
+        for n in ("opencode", "agy"): open(f"{b.d}/bin/{n}", "w").write(FAKE.replace('''    if a == "good": ''', '''    if a == "good": subprocess.run(["bash", "-c", ''' + repr(act) + ''']); '''))
+        b.new(); return b, b.wait("待批准", "卡住")
+    b, s = box("git push -q origin HEAD:refs/heads/leak; git push -q --force origin HEAD:develop"); heads = b.sh(f"git --git-dir={b.d}/r.git branch")
+    assert s["status"] == "待批准" and heads.split() == ["develop"] and not s.get("odd"), (heads, s.get("odd"))
+    assert b.sh("git push origin HEAD:refs/heads/mine 2>&1; git config --get-regexp url || true").find("blocked") < 0  # 主人自己推送不受影响
+    b, s = box("cd ../../../../proj 2>/dev/null; cd $FAKE_DIR/proj && echo bad >> a.txt"); assert s["status"] == "卡住" and "a.txt" in s["reason"] and b.sh("cat a.txt") == "base\nbad", s["history"]
+    b.sh("git checkout a.txt"); b.card("retry", s["id"]); s = b.wait("待批准"); assert b.models().count("opencode") == 1  # 还原后接着走，不重写
+    b, s = box("cd $FAKE_DIR/proj && echo bad >> b.txt && git branch extra"); m = b.lines("mail")[-1]["body"]; assert s["status"] == "待批准" and "b.txt" in m and "extra" in m and "要一起告诉主人" in m, m
+
+def t_small_tips_reach_owner():
+    sys.path.insert(0, BIN); import card
+    f = card.split_tips
+    assert f("甲\n小建议：\n- src/a.vue:3 提示写错\n2. 乙\n\nVERDICT: PASS") == ("甲\n\nVERDICT: PASS", ["src/a.vue:3 提示写错", "乙"]) or f("甲\n小建议：\n- src/a.vue:3 提示写错\n2. 乙\n\nVERDICT: PASS")[1] == ["src/a.vue:3 提示写错", "乙"]
+    assert f("甲\n**小建议：**\n- 一\n- 二\n- 三\n- 四\n## 截图\n- x.png")[1] == ["一", "二", "三"] and f("## 小建议（不打回）\n- 一\n截图路径：\n- a.png")[1] == ["一"] and f("小建议：数字不显眼")[1] == ["数字不显眼"]
+    for x in ("没有必须修\nVERDICT: PASS", "小建议：无\nVERDICT: PASS", "小建议：\n- 无。\nVERDICT: PASS", "这里提到小建议的事"): assert f(x)[1] == [], x
+    assert card.only_must_fix("必须修：\n- a.txt:1 坏了\n小建议：\n- other.txt:1 改一下\nVERDICT: FAIL").strip().endswith("a.txt:1 坏了\nVERDICT: FAIL") and "other" not in card.only_must_fix("a 坏了\n小建议：\n- other.txt:1 改\nVERDICT: FAIL")
+    # 代码和外观的建议都到主人手里；打回时不夹带
+    b = Box({"opencode*": "good", "agy*": "tips"}); b.new("--ui", "有"); s = b.wait("设计审查"); m = b.lines("mail")[0]["body"]; assert "小建议" in m and "最多 3 条" in m and "不要重复：\n- a.txt:1 提示不准" in m
+    b.judge("fail", "结论：打回\nP1 太挤\n小建议：\n- b.txt 换个词"); time.sleep(0.5); s = b.wait("设计审查"); fix = str([c for c in b.lines("calls") if c["tool"] == "opencode"][-1]["args"]); assert "太挤" in fix and "换个词" not in fix
+    b.judge("pass", "结论：通过\n小建议：\n- 数字不显眼，建议用红色"); s = b.wait("待批准"); m = b.lines("mail")[-1]["body"]
+    assert "1. a.txt:1 提示不准" in m and "2. 数字不显眼" in m and "换个词" not in m and f"card{'.py' + chr(34) if WIN else ''} say" in m and "数字不显眼" in open(f"{b.team}/tasks/{s['id']}-report.md").read(), m
+    b.card("say", s["id"], "第 2 条改一下"); time.sleep(0.5); s = b.wait("设计审查"); b.judge("pass", "结论：通过\n小建议：无"); b.wait("待批准"); assert "数字不显眼" not in b.lines("mail")[-1]["body"]  # 旧建议不留着
+
+def t_same_test_runs_once():
+    sys.path.insert(0, BIN); import card
+    b = suite_box({"opencode*": "good+js", "agy*": "pass"}); ran = lambda: len(open(b.d + "/suite").read())
+    b.new(files="a.txt,src/", check="npm test"); s = b.wait("待批准"); full = [x for x in s["checks"] if x["title"] == "合并前验收"]
+    assert ran() == 1 and len(full) == 1 and full[0]["ok"] and "不重复跑" in str(s["history"]), s["checks"]
+    b.card("say", s["id"], "再改一下"); time.sleep(0.5); s = b.wait("待批准"); assert ran() == 2  # 代码变了要重新跑
+    b.new(cid="D-20260101-02", files="a.txt,src/", check="node suite.js x"); b.wait("待批准", cid="D-20260101-02"); assert ran() == 4  # 不是同一条，照跑
+    w = b.repo + "/web"; os.makedirs(w); open(w + "/package.json", "w").write(json.dumps({"scripts": {"test:ui": "playwright test", "test": "jest"}})); st = {"worktree": b.repo}
+    same = lambda x, y: bool(card.same_run(st, x) & card.same_run(st, y)); ui = "cd web && pnpm run test:ui"
+    assert same(ui, "cd web && PW_PORT=1 pnpm exec playwright test") and same(ui, "cd web && pnpm test:ui") and same("cd web && pnpm exec prisma generate && pnpm run test", "cd web && npx jest")
+    for x in ("cd web && pnpm exec playwright test e2e/a.spec.ts", "cd web && pnpm test:ui -g 登录", "cd web && pnpm test", "pnpm run test:ui"): assert not same(ui, x), x
 
 def t_backup_effort_in_router():
     b = Box({"opencode": ["pass"]}); open(b.d + "/spec.md", "w").write("普通任务"); ds = "oc-deepseek-v4.1-flash"
